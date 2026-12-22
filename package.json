@@ -12,7 +12,7 @@
     "build": "esbuild web/app.ts --bundle --minify --format=iife --target=es2020 --loader:.esp=text --outfile=web/app.js"
   },
   "devDependencies": {
-    "@types/node": "^22.20.8",
+    "@types/node": "^26.6.12",
     "esbuild": "^0.25.0",
     "tsx": "^4.23.16",
     "typescript": "5.9"
