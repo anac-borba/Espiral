@@ -8,6 +8,7 @@ Suporte completo à [linguagem Espiral](https://github.com/anac-borba/Espiral), 
 - **Dicas ao passar o mouse** e **ir para a definição** (F12).
 - **Formatação** do documento (Shift+Alt+F).
 - Comando **Espiral: rodar o arquivo atual**, que mostra a saída num painel.
+- **Depurador** (F5): pontos de parada, passo a passo, as variáveis de cada momento e o número da volta do ciclo. Como a Espiral grava a execução, o depurador também **anda para trás** (botões de voltar um passo e de voltar até o ponto de parada anterior). Um erro para o depurador na linha em que aconteceu.
 
 Tudo isso vem de um servidor de linguagem (LSP), que também funciona em outros editores: `node dist/servidor.js --stdio`.
 

@@ -2,7 +2,7 @@
   "name": "espiral-linguagem",
   "displayName": "Espiral",
   "description": "Suporte à linguagem Espiral: cores, erros enquanto você digita, autocompletar, ir para a definição, dicas e formatação.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publisher": "anac-borba",
   "license": "MIT",
   "icon": "icone.png",
@@ -57,10 +57,69 @@
         "command": "espiral.rodar",
         "title": "Espiral: rodar o arquivo atual"
       }
+    ],
+    "breakpoints": [
+      {
+        "language": "espiral"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "espiral",
+        "label": "Espiral",
+        "languages": [
+          "espiral"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "programa"
+            ],
+            "properties": {
+              "programa": {
+                "type": "string",
+                "description": "Arquivo .esp a depurar.",
+                "default": "${file}"
+              },
+              "pararNaEntrada": {
+                "type": "boolean",
+                "description": "Parar na primeira linha do programa.",
+                "default": true
+              },
+              "semente": {
+                "type": "number",
+                "description": "Semente dos valores quânticos e de aleatorio().",
+                "default": 22
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "espiral",
+            "request": "launch",
+            "name": "Depurar arquivo Espiral",
+            "programa": "${file}",
+            "pararNaEntrada": true
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Espiral: depurar arquivo",
+            "body": {
+              "type": "espiral",
+              "request": "launch",
+              "name": "Depurar arquivo Espiral",
+              "programa": "^\"\\${file}\"",
+              "pararNaEntrada": true
+            }
+          }
+        ]
+      }
     ]
   },
   "scripts": {
-    "build": "esbuild src/extensao.ts src/servidor.ts --bundle --platform=node --format=cjs --target=node18 --external:vscode --outdir=dist",
+    "build": "esbuild src/extensao.ts src/servidor.ts src/sessao.ts --bundle --platform=node --format=cjs --target=node18 --external:vscode --outdir=dist",
     "test": "npm run build && node --test tests/*.test.mjs",
     "pacote": "npm run build && vsce package --no-dependencies --out espiral.vsix"
   },

@@ -1,5 +1,8 @@
 # Mudanças
 
+## 1.1.0
+- Depurador: pontos de parada, passo a passo, variáveis, passo para trás e parada no erro.
+
 ## 1.0.0
 - Diagnósticos sugerem o nome certo quando um nome parece digitado errado.
 - Autocompletar e dicas para as novas funções da biblioteca padrão.

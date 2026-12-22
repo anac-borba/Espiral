@@ -14,5 +14,5 @@ A linguagem tem valores "em superposição", que só se definem quando observado
 
 ## Consequências
 - Com a mesma semente, o programa dá sempre o mesmo resultado, então os testes são estáveis.
-- O número de possibilidades pode crescer rápido em contas encadeadas entre vários valores quânticos. Hoje não há limite, e um teto fica como melhoria futura.
+- O número de possibilidades cresce rápido em contas entre vários valores quânticos. Acima de 4.096 combinações, a máquina virtual para com o erro "superposição grande demais" e pede para observar algum valor antes.
 - O texto mostra a superposição de forma legível: `⟨a | b⟩`.

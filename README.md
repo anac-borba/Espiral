@@ -104,7 +104,7 @@ código → léxico → parser → árvore sintática → compilador → bytecod
 - **Verificação de tipos** ([`src/analise.ts`](src/analise.ts)): descobre os tipos sem você precisar declarar e encontra erros antes de rodar, como somar texto com número, chamar um método que não existe, passar o número errado de argumentos, decidir um `se` com um valor quântico ou usar depois do ciclo uma variável que só existia dentro dele.
 - **Formatador** ([`src/formatador.ts`](src/formatador.ts)): indentação, espaços e linhas em branco padronizados, preservando os comentários. Formatar duas vezes dá o mesmo resultado.
 - **Terminal interativo**: `npm run espiral` sem arquivo abre um REPL que lembra das linhas anteriores e mostra o valor de cada expressão.
-- **Extensão do VS Code** ([`vscode/`](vscode)): cores, erros enquanto você digita, autocompletar, dicas, ir para a definição e formatação. Tudo vem de um **servidor de linguagem (LSP)**, que também funciona no Neovim, no Helix e no Zed. O CI gera o pacote `espiral.vsix` em cada versão.
+- **Extensão do VS Code** ([`vscode/`](vscode)): cores, erros enquanto você digita, autocompletar, dicas, ir para a definição e formatação. Tudo vem de um **servidor de linguagem (LSP)**, que também funciona no Neovim, no Helix e no Zed. Também tem um **depurador** com pontos de parada, variáveis e passo para trás, que reproduz a execução gravada pela máquina virtual. O CI gera o pacote `espiral.vsix` em cada versão.
 - **Expedição** ([`src/expedicao.ts`](src/expedicao.ts)): tutorial em oito planetas, cada um ensinando uma parte da linguagem, com verificação automática da resposta.
 
 ## Rodar

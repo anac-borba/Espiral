@@ -83,6 +83,13 @@ code → lexer → parser → syntax tree → compiler → bytecode → virtual 
 - **Time-travel debugger**: at every instruction the VM records the line, the cycle and the visible variables. In the playground, the timeline lets you step back and forth, see the variables at that moment and a summary of each cycle. The playground also has night mode and links that keep the code in the URL itself.
 - **Spiral** ([`src/espiral.ts`](src/espiral.ts)): each statement becomes a point on an Archimedean spiral, and each block opens a smaller spiral turning the other way. Statements and blocks become points and branches of dust. When the program runs, the points light up in execution order, and in the timeline the current line's point stays lit.
 
+## Tools
+
+- **Type checker**: infers types without annotations and catches errors before running, such as adding text to a number or using a variable after the loop it lived in.
+- **Formatter** and an interactive **REPL** (`npm run espiral` with no file).
+- **VS Code extension** ([`vscode/`](vscode)): colors, errors as you type, completion, hovers, go to definition and formatting, all from a **language server (LSP)** that also works in Neovim, Helix and Zed. It includes a **debugger** with breakpoints, variables and stepping backwards, which replays the execution recorded by the virtual machine.
+- **Expedition**: a tutorial across eight planets, each teaching a part of the language, with automatic answer checking.
+
 ## Run
 
 ```bash

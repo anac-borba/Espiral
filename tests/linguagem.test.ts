@@ -219,3 +219,8 @@ test('erros sugerem o nome certo quando há um parecido', () => {
   assert.match(executar('mostrar([1].ordnar())').erro!.message, /Você quis dizer "ordenar"\?/);
   assert.doesNotMatch(executar('mostrar(xyz)').erro!.message, /quis dizer/);
 });
+
+test('superposição grande demais para com um erro claro', () => {
+  const r = executar('a = quantico intervalo(100)\nb = quantico intervalo(100)\nmostrar(a + b)');
+  assert.match(r.erro!.message, /superposição grande demais/);
+});
