@@ -104,6 +104,21 @@ export class Parser {
           this.fimDeInstrucao();
           return { tipo: 'lembrar', nome, valor, linha };
         }
+        case 'emitir': {
+          this.avancar();
+          const frequencia = this.expressao();
+          this.esperar('simbolo', ',', 'entre a frequência e o valor de "emitir"');
+          const valor = this.expressao();
+          this.fimDeInstrucao();
+          return { tipo: 'emitir', frequencia, valor, linha };
+        }
+        case 'transmitir': {
+          this.avancar();
+          const chamada = this.expressao();
+          if (chamada.tipo !== 'chamada') this.erro('"transmitir" precisa de uma chamada de função, como transmitir sonda("Mar")', t);
+          this.fimDeInstrucao();
+          return { tipo: 'transmitir', chamada, linha };
+        }
         case 'retornar': {
           this.avancar();
           const valor = this.eh('linha') || this.eh('fim') ? null : this.expressao();
@@ -249,6 +264,7 @@ export class Parser {
     if (this.ehSimbolo('-')) { const l = this.avancar().linha; return { tipo: 'unario', op: '-', valor: this.unario(), linha: l }; }
     if (this.ehPalavra('quantico')) { const l = this.avancar().linha; return { tipo: 'quantico', valor: this.unario(), linha: l }; }
     if (this.ehPalavra('observar')) { const l = this.avancar().linha; return { tipo: 'observar', valor: this.unario(), linha: l }; }
+    if (this.ehPalavra('sintonizar')) { const l = this.avancar().linha; return { tipo: 'sintonizar', frequencia: this.unario(), linha: l }; }
     return this.posfixo();
   }
   private posfixo(): Expr {

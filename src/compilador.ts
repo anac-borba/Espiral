@@ -179,6 +179,16 @@ export class Compilador {
         if (s.valor) this.expr(s.valor); else this.emitir('CONST', this.constante(null), undefined, s.linha);
         this.emitir('RETORNAR', undefined, undefined, s.linha);
         return;
+      case 'emitir':
+        this.expr(s.frequencia);
+        this.expr(s.valor);
+        this.emitir('EMITIR', undefined, undefined, s.linha);
+        return;
+      case 'transmitir':
+        this.expr(s.chamada.alvo);
+        s.chamada.args.forEach((a) => this.expr(a));
+        this.emitir('TRANSMITIR', s.chamada.args.length, undefined, s.linha);
+        return;
       case 'funcDecl':
         this.funcao(s.funcao);
         this.emitir('ATRIBUIR', s.funcao.nome!, undefined, s.linha);
@@ -271,6 +281,7 @@ export class Compilador {
       case 'indice': this.expr(e.alvo); this.expr(e.indice); this.emitir('INDICE', undefined, undefined, l); return;
       case 'funcao': this.funcao(e); return;
       case 'quantico': this.expr(e.valor); this.emitir('QUANTICO', undefined, undefined, l); return;
+      case 'sintonizar': this.expr(e.frequencia); this.emitir('SINTONIZAR', undefined, undefined, l); return;
       case 'observar':
         this.expr(e.valor);
         this.emitir('OBSERVAR', undefined, undefined, l);

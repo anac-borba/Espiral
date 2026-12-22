@@ -2,7 +2,7 @@
 
 *Read in English: [README.en.md](README.en.md)*
 
-Linguagem de programação em português inspirada em **Outer Wilds**. Programas podem rodar dentro de um **loop temporal**, em que tudo se perde no fim de cada volta, menos o que você decide lembrar. Valores podem ficar em **superposição quântica** até alguém observá-los. E todo programa também é desenhado como uma **espiral** que se ramifica, como as conversas escritas que o jogo espalha pelo sistema solar.
+Linguagem de programação em português inspirada em **Outer Wilds**, feita do zero, com compilador, máquina virtual, verificação de tipos e extensão para o VS Code. Programas podem rodar dentro de um **loop temporal**, em que tudo se perde no fim de cada volta, menos o que você decide lembrar. Valores podem ficar em **superposição quântica** até alguém observá-los. E todo programa também é desenhado como uma **espiral** que se ramifica, como as conversas escritas que o jogo espalha pelo sistema solar.
 
 **[Abrir o playground](https://anac-borba.github.io/Espiral/)**
 
@@ -49,6 +49,22 @@ onde = observar lua                # escolhe uma possibilidade, para sempre
 
 Operações com valores quânticos acontecem em todas as combinações ao mesmo tempo. `observar` colapsa a superposição; se o alvo for uma variável, ela muda também. Um valor quântico **não pode decidir um caminho** (`se`, `enquanto`, `para`) sem ser observado antes: o programa avisa com um erro. Os sorteios usam uma semente, então a mesma semente reproduz exatamente a mesma execução.
 
+### Sinais
+
+Funções podem rodar ao mesmo tempo, como sondas espalhadas pelo sistema solar, e conversar por **frequências**, como o sinalscópio do jogo.
+
+```
+func sonda(planeta)
+  emitir "descobertas", "{planeta} respondeu"
+fim
+
+transmitir sonda("Mar Profundo")       # roda em paralelo
+transmitir sonda("Gigante Verde")
+mostrar(sintonizar "descobertas")      # espera a primeira resposta
+```
+
+Por trás, cada função transmitida é uma tarefa com a própria pilha, e a máquina virtual alterna entre elas a cada poucas instruções (concorrência cooperativa). `sintonizar` faz a tarefa dormir até alguém emitir na frequência. Se todas ficarem esperando, o programa avisa: `silêncio no sistema solar`.
+
 ### O resto
 
 Sintaxe com blocos terminados em `fim`, como Lua, e palavras-chave em português, com ou sem acento (`senão` ou `senao`).
@@ -75,17 +91,29 @@ código → léxico → parser → árvore sintática → compilador → bytecod
 - **Depurador que volta no tempo**: a cada instrução a VM grava a linha, o ciclo e as variáveis visíveis. No playground, a linha do tempo permite ir e voltar passo a passo, pular para o começo de uma volta e ver a saída daquele momento.
 - **Espiral** ([`src/espiral.ts`](src/espiral.ts)): cada instrução vira um ponto de uma espiral de Arquimedes; cada bloco abre uma espiral menor que gira no sentido contrário. Passar o mouse sobre um ponto mostra a linha de código, como um tradutor; clicar leva à linha do tempo.
 
+## Ferramentas
+
+- **Verificação de tipos** ([`src/analise.ts`](src/analise.ts)): descobre os tipos sem você precisar declarar e encontra erros antes de rodar, como somar texto com número, chamar um método que não existe, passar o número errado de argumentos, decidir um `se` com um valor quântico ou usar depois do ciclo uma variável que só existia dentro dele.
+- **Formatador** ([`src/formatador.ts`](src/formatador.ts)): indentação, espaços e linhas em branco padronizados, preservando os comentários. Formatar duas vezes dá o mesmo resultado.
+- **Terminal interativo**: `npm run espiral` sem arquivo abre um REPL que lembra das linhas anteriores e mostra o valor de cada expressão.
+- **Extensão do VS Code** ([`vscode/`](vscode)): cores, erros enquanto você digita, autocompletar, dicas, ir para a definição e formatação. Tudo vem de um **servidor de linguagem (LSP)**, que também funciona no Neovim, no Helix e no Zed. O CI gera o pacote `espiral.vsix` em cada versão.
+- **Expedição** ([`src/expedicao.ts`](src/expedicao.ts)): tutorial em oito planetas, cada um ensinando uma parte da linguagem, com verificação automática da resposta.
+
 ## Rodar
 
 ```bash
 npm install
-npm test                                   # 23 testes (Node 22)
+npm test                                   # testes da linguagem (Node 22)
+npm run espiral                            # terminal interativo
 npm run espiral -- exemplos/sistema-solar.esp
 npm run espiral -- exemplos/lua-quantica.esp --bytecode
+npm run espiral -- verificar exemplos/sinais.esp
+npm run espiral -- formatar programa.esp --escrever
+cd vscode && npm install && npm run pacote    # gera espiral.vsix
 npm run build && python3 -m http.server -d web 8000   # playground em http://localhost:8000
 ```
 
-Exemplos em [`exemplos/`](exemplos): sistema solar (loop temporal), lua quântica (superposição), tradutor (funções e textos) e Fibonacci (recursão com memória).
+Exemplos em [`exemplos/`](exemplos): sistema solar (loop temporal), lua quântica (superposição), sinais (sondas em paralelo), tradutor (funções e textos) e Fibonacci (recursão com memória).
 
 ## Licença
 

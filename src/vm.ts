@@ -22,6 +22,7 @@ export interface Opcoes {
 export interface Passo {
   n: number;
   linha: number;
+  tarefa: string;
   ciclo: number;
   funcao: string;
   vars: Record<string, string>;
@@ -33,6 +34,9 @@ export interface EventoCiclo { passo: number; ciclo: number; linha: number }
 interface Quadro { proto: Proto; ip: number; amb: Ambiente; base: number }
 interface RegistroCiclo { quadro: number; fimVolta: number; saida: number; numero: number; altura: number; fora: Ambiente; passos: number; linha: number }
 interface Iterador { tipo: 'iterador'; itens: Valor[]; i: number }
+/** Uma linha de execução: o programa principal ou uma função transmitida. */
+interface Tarefa { id: number; nome: string; pilha: (Valor | Iterador)[]; quadros: Quadro[]; ciclos: RegistroCiclo[]; esperando: string | null; terminada: boolean }
+export interface EventoSinal { passo: number; de: string; frequencia: string; valor: string; linha: number }
 
 const mulberry32 = (a: number) => () => {
   a |= 0; a = (a + 0x6d2b79f5) | 0;
@@ -45,6 +49,12 @@ export class VM {
   private pilha: (Valor | Iterador)[] = [];
   private quadros: Quadro[] = [];
   private ciclos: RegistroCiclo[] = [];
+  private tarefas: Tarefa[] = [];
+  private tarefa!: Tarefa;
+  private canais = new Map<string, Valor[]>();
+  private profundidadeNativa = 0;
+  private fatia = 0;
+  private motivo: 'fim' | 'pausa' | 'bloqueio' = 'fim';
   private globais = new Ambiente();
   private nativas = new Map<string, Nativa>();
   private sortear: () => number;
@@ -56,6 +66,7 @@ export class VM {
   readonly passos: Passo[] = [];
   readonly eventos: EventoCiclo[] = [];
   readonly diario: EntradaDiario[] = [];
+  readonly sinais: EventoSinal[] = [];
   truncado = false;
 
   constructor(opcoes: Opcoes = {}) {
@@ -67,8 +78,42 @@ export class VM {
   get totalPassos() { return this.contador; }
 
   executar(principal: Proto) {
-    this.quadros.push({ proto: principal, ip: 0, amb: this.globais, base: 0 });
-    this.rodar(1);
+    // Os globais continuam entre execuções (é assim que o REPL lembra das linhas anteriores).
+    this.tarefas = [];
+    this.canais.clear();
+    const main = this.novaTarefa('principal', { proto: principal, ip: 0, amb: this.globais, base: 0 });
+    let vez = 0;
+    while (true) {
+      const vivas = this.tarefas.filter((t) => !t.terminada);
+      if (main.terminada && vivas.every((t) => t.esperando)) return; // sobrou só quem está esperando um sinal
+      const prontas = vivas.filter((t) => !t.esperando);
+      if (!prontas.length) {
+        this.ativar(main);
+        const q = main.quadros[main.quadros.length - 1];
+        this.linha = q.proto.codigo[q.ip].linha || this.linha;
+        this.erro(`silêncio no sistema solar: tudo está sintonizado esperando, e ninguém vai emitir. O programa principal espera a frequência "${main.esperando}"`);
+      }
+      // Revezamento: cada tarefa pronta roda uma fatia de instruções, na ordem.
+      const t = prontas[vez++ % prontas.length];
+      this.ativar(t);
+      this.fatia = 3; // instruções da linguagem por vez
+      this.motivo = 'fim';
+      this.rodar(1);
+      if (this.motivo === 'fim') t.terminada = true;
+    }
+  }
+
+  private novaTarefa(nome: string, quadro: Quadro): Tarefa {
+    const t: Tarefa = { id: this.tarefas.length, nome, pilha: [], quadros: [quadro], ciclos: [], esperando: null, terminada: false };
+    this.tarefas.push(t);
+    return t;
+  }
+
+  private ativar(t: Tarefa) {
+    this.tarefa = t;
+    this.pilha = t.pilha;
+    this.quadros = t.quadros;
+    this.ciclos = t.ciclos;
   }
 
   private erro(msg: string): never { throw new ErroEspiral('execucao', msg, this.linha); }
@@ -78,11 +123,12 @@ export class VM {
   private rodar(ate: number): Valor {
     let retorno: Valor = null;
     while (this.quadros.length >= ate) {
+      if (ate === 1 && this.profundidadeNativa === 0 && this.fatia <= 0 && this.tarefas.length > 1) { this.motivo = 'pausa'; return null; }
       const q = this.quadros[this.quadros.length - 1];
       const ins: Op = q.proto.codigo[q.ip++];
       this.linha = ins.linha || this.linha;
       switch (ins.op) {
-        case 'LINHA': this.aoMudarDeLinha(ins.a as number); break;
+        case 'LINHA': this.fatia--; this.aoMudarDeLinha(ins.a as number); break;
         case 'CONST': this.pilha.push(q.proto.constantes[ins.a as number]); break;
         case 'DESCARTAR': this.pilha.pop(); break;
         case 'DUPLICAR': this.pilha.push(this.pilha[this.pilha.length - 1]); break;
@@ -188,6 +234,39 @@ export class VM {
           this.pilha.push(ehQuantico(v) ? v.opcoes[Math.floor(this.sortear() * v.opcoes.length)] : v);
           break;
         }
+        // ---------- sinais ----------
+        case 'EMITIR': {
+          const valor = this.tirar(), freq = this.frequencia(this.tirar());
+          const fila = this.canais.get(freq) ?? [];
+          fila.push(valor);
+          this.canais.set(freq, fila);
+          this.sinais.push({ passo: this.passos.length, de: this.tarefa.nome, frequencia: freq, valor: formatar(valor, true), linha: ins.linha });
+          for (const t of this.tarefas) if (t.esperando === freq) t.esperando = null;
+          break;
+        }
+        case 'SINTONIZAR': {
+          const freq = this.frequencia(this.tirar());
+          const fila = this.canais.get(freq);
+          if (fila && fila.length) { this.pilha.push(fila.shift()!); break; }
+          if (this.profundidadeNativa > 0) this.erro('não dá para sintonizar dentro de mapear, filtrar ou ordenar');
+          // Ninguém emitiu ainda: a tarefa dorme e repete esta instrução quando acordar.
+          this.pilha.push(freq);
+          q.ip--;
+          this.tarefa.esperando = freq;
+          this.motivo = 'bloqueio';
+          return null;
+        }
+        case 'TRANSMITIR': {
+          const n = ins.a as number, args = this.pilha.splice(this.pilha.length - n) as Valor[];
+          const f = this.tirar();
+          if (!ehObjeto(f) || f.tipo !== 'funcao') this.erro('"transmitir" precisa de uma função escrita na linguagem');
+          if (args.length !== f.proto.params.length) this.erro(`a função ${f.proto.nome} espera ${f.proto.params.length} argumentos, mas recebeu ${args.length}`);
+          if (this.tarefas.length >= 200) this.erro('sinais demais transmitidos ao mesmo tempo (limite de 200)');
+          const amb = new Ambiente(f.ambiente);
+          f.proto.params.forEach((p, i) => amb.vars.set(p, args[i]));
+          this.novaTarefa(`${f.proto.nome}#${this.tarefas.length}`, { proto: f.proto, ip: 0, amb, base: 0 });
+          break;
+        }
         // ---------- loop temporal ----------
         case 'CICLO_ENTRAR':
           this.ciclos.push({ quadro: this.quadros.length - 1, fimVolta: ins.a as number, saida: ins.b as number, numero: 0, altura: this.pilha.length, fora: q.amb, passos: 0, linha: ins.linha });
@@ -227,6 +306,11 @@ export class VM {
     this.erro(`a variável "${nome}" não existe aqui`);
   }
 
+  private frequencia(v: Valor): string {
+    if (typeof v !== 'string' && typeof v !== 'number') this.erro(`uma frequência precisa ser um texto ou um número, não ${tipoDe(v)}`);
+    return String(v);
+  }
+
   private decidir(v: Valor): boolean {
     if (ehQuantico(v)) this.erro('um valor quântico não pode decidir um caminho sem ser observado antes (use "observar")');
     return verdadeiro(v);
@@ -244,7 +328,7 @@ export class VM {
     if (!this.op.gravar) return;
     if (this.passos.length >= this.op.maxGravacoes) { this.truncado = true; return; }
     const q = this.quadros[this.quadros.length - 1];
-    this.passos.push({ n: this.contador, linha, ciclo: c?.numero ?? 0, funcao: q.proto.nome, vars: this.fotografar(q.amb), saida: this.saida.length });
+    this.passos.push({ n: this.contador, linha, tarefa: this.tarefa.nome, ciclo: c?.numero ?? 0, funcao: q.proto.nome, vars: this.fotografar(q.amb), saida: this.saida.length });
   }
 
   /** Variáveis visíveis neste ponto, já em texto, para o depurador. */
@@ -380,7 +464,8 @@ export class VM {
     if (ehObjeto(f) && f.tipo === 'nativa') return f.fn(args, this.linha);
     const profundidade = this.quadros.length;
     this.chamar(f, args);
-    return this.rodar(profundidade + 1);
+    this.profundidadeNativa++;
+    try { return this.rodar(profundidade + 1); } finally { this.profundidadeNativa--; }
   }
 
   private metodo(dono: Valor, nome: string, args: Valor[]): Valor {
@@ -443,6 +528,7 @@ export class VM {
       this.erro(`tamanho() não funciona com ${tipoDe(v)}`);
     });
     def('texto', ([v]) => formatar(v));
+    def('inspecionar', ([v]) => formatar(v, true));
     def('numero', ([v]) => {
       const n = typeof v === 'number' ? v : Number(String(formatar(v)).replace(',', '.'));
       if (Number.isNaN(n)) this.erro(`não dá para converter ${formatar(v, true)} em número`);

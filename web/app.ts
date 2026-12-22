@@ -14,7 +14,7 @@ const EXEMPLOS: [string, string][] = [
 ];
 const COR: Record<TipoNo, string> = {
   valor: '#ece6da', lembrar: '#e3a857', decisao: '#9fc7d9', laco: '#9fc7d9', ciclo: '#ff8a5b',
-  funcao: '#b9a6ff', saida: '#b9d58a', quantico: '#d58ab4', 'fim-de-ciclo': '#ff6b5b',
+  funcao: '#b9a6ff', saida: '#b9d58a', quantico: '#d58ab4', 'fim-de-ciclo': '#ff6b5b', sinal: '#7fe8d4',
 };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;

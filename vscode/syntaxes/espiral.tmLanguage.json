@@ -1,0 +1,36 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Espiral",
+  "scopeName": "source.espiral",
+  "patterns": [
+    { "include": "#comentario" }, { "include": "#texto" }, { "include": "#numero" },
+    { "include": "#tempo" }, { "include": "#quantico" }, { "include": "#sinais" },
+    { "include": "#controle" }, { "include": "#constantes" }, { "include": "#funcao" },
+    { "include": "#chamada" }, { "include": "#operadores" }
+  ],
+  "repository": {
+    "comentario": { "match": "#.*$", "name": "comment.line.number-sign.espiral" },
+    "texto": {
+      "begin": "\"", "end": "\"", "name": "string.quoted.double.espiral",
+      "patterns": [
+        { "match": "\\\\.", "name": "constant.character.escape.espiral" },
+        { "begin": "\\{", "end": "\\}", "name": "meta.interpolation.espiral",
+          "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.espiral" } },
+          "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.espiral" } },
+          "patterns": [{ "include": "$self" }] }
+      ]
+    },
+    "numero": { "match": "\\b\\d+(\\.\\d+)?\\b", "name": "constant.numeric.espiral" },
+    "tempo": { "match": "\\b(ciclo|lembrar|supernova|escapar)\\b", "name": "keyword.control.time.espiral" },
+    "quantico": { "match": "\\b(qu(a|â)ntico|observar)\\b", "name": "keyword.other.quantum.espiral" },
+    "sinais": { "match": "\\b(emitir|sintonizar|transmitir)\\b", "name": "keyword.other.signal.espiral" },
+    "controle": { "match": "\\b(se|sen(a|ã)o|enquanto|para|em|de|at(e|é)|passo|retornar|parar|continuar|fim)\\b", "name": "keyword.control.espiral" },
+    "constantes": { "match": "\\b(verdadeiro|falso|nulo)\\b", "name": "constant.language.espiral" },
+    "funcao": {
+      "match": "\\b(func)\\s+([\\p{L}_][\\p{L}\\d_]*)?",
+      "captures": { "1": { "name": "storage.type.function.espiral" }, "2": { "name": "entity.name.function.espiral" } }
+    },
+    "chamada": { "match": "\\b([\\p{L}_][\\p{L}\\d_]*)(?=\\s*\\()", "name": "support.function.espiral" },
+    "operadores": { "match": "\\b(e|ou|n(a|ã)o)\\b|==|!=|<=|>=|=>|[-+*/%<>=]", "name": "keyword.operator.espiral" }
+  }
+}

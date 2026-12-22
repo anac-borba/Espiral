@@ -160,3 +160,33 @@ test('todos os exemplos rodam sem erro', () => {
     assert.ok(r.saida.length > 0, f);
   }
 });
+
+test('sinais: tarefas transmitidas se intercalam e conversam por frequências', () => {
+  const r = executar(`func conta(nome, n)
+  para i de 1 ate n
+    mostrar("{nome}{i}")
+  fim
+  emitir "pronto", nome
+fim
+transmitir conta("a", 3)
+transmitir conta("b", 3)
+x = sintonizar "pronto"
+y = sintonizar "pronto"
+mostrar("fim: {x} {y}")`);
+  assert.equal(r.erro, null);
+  const letras = r.saida.slice(0, 6).map((s) => s[0]).join('');
+  assert.notEqual(letras, 'aaabbb', 'as tarefas deviam se intercalar');
+  assert.deepEqual([...r.saida.slice(0, 6)].sort(), ['a1', 'a2', 'a3', 'b1', 'b2', 'b3']);
+  assert.match(r.saida.at(-1)!, /^fim: [ab] [ab]$/);
+  assert.equal(r.sinais.length, 2);
+});
+
+test('sinais: esperar algo que ninguém vai emitir é detectado', () => {
+  const r = executar('x = sintonizar "eco"\nmostrar(x)');
+  assert.match(r.erro!.message, /silêncio no sistema solar/);
+  assert.equal(r.erro!.linha, 1);
+});
+
+test('sinais: mensagens emitidas antes ficam guardadas na frequência', () => {
+  assert.deepEqual(rodar('emitir 7, "um"\nemitir 7, "dois"\nmostrar(sintonizar 7, sintonizar 7)'), ['um dois']);
+});

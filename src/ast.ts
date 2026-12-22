@@ -16,7 +16,8 @@ export type Expr =
   | { tipo: 'indice'; alvo: Expr; indice: Expr; linha: number }
   | { tipo: 'funcao'; nome: string | null; params: string[]; corpo: Instr[]; linha: number }
   | { tipo: 'quantico'; valor: Expr; linha: number }
-  | { tipo: 'observar'; valor: Expr; linha: number };
+  | { tipo: 'observar'; valor: Expr; linha: number }
+  | { tipo: 'sintonizar'; frequencia: Expr; linha: number };
 
 export type Instr =
   | { tipo: 'expr'; expr: Expr; linha: number }
@@ -29,6 +30,8 @@ export type Instr =
   | { tipo: 'ciclo'; ate: Expr | null; corpo: Instr[]; linha: number }
   | { tipo: 'funcDecl'; funcao: Extract<Expr, { tipo: 'funcao' }>; linha: number }
   | { tipo: 'retornar'; valor: Expr | null; linha: number }
+  | { tipo: 'emitir'; frequencia: Expr; valor: Expr; linha: number }
+  | { tipo: 'transmitir'; chamada: Extract<Expr, { tipo: 'chamada' }>; linha: number }
   | { tipo: 'parar' | 'continuar' | 'supernova' | 'escapar'; linha: number };
 
 export type Programa = { corpo: Instr[] };

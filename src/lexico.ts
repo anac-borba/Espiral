@@ -6,13 +6,17 @@ export interface Token {
   tipo: TipoToken;
   valor: string;
   linha: number;
+  /** Texto como foi escrito (com acento, se tiver). */
+  bruto?: string;
+  /** Coluna inicial (0 = começo da linha), usada pelo editor. */
+  coluna?: number;
 }
 
 // Palavras reservadas. Formas com acento são aceitas e convertidas para a forma sem acento.
 export const PALAVRAS = new Set([
   'se', 'senao', 'fim', 'enquanto', 'para', 'em', 'de', 'ate', 'passo', 'func', 'retornar',
   'parar', 'continuar', 'ciclo', 'supernova', 'escapar', 'lembrar', 'quantico', 'observar',
-  'e', 'ou', 'nao', 'verdadeiro', 'falso', 'nulo',
+  'e', 'ou', 'nao', 'verdadeiro', 'falso', 'nulo', 'emitir', 'sintonizar', 'transmitir',
 ]);
 const ACENTOS: Record<string, string> = { 'senão': 'senao', 'até': 'ate', 'não': 'nao', 'quântico': 'quantico' };
 
@@ -27,14 +31,16 @@ const ehDigito = (c: string) => c >= '0' && c <= '9';
  */
 export function tokenizar(fonte: string): Token[] {
   const tokens: Token[] = [];
-  let i = 0, linha = 1, aninhamento = 0;
-  const empurrar = (tipo: TipoToken, valor: string, l = linha) => tokens.push({ tipo, valor, linha: l });
+  let i = 0, linha = 1, aninhamento = 0, inicioLinha = 0, inicioToken = 0;
+  const empurrar = (tipo: TipoToken, valor: string, l = linha, bruto?: string) =>
+    tokens.push({ tipo, valor, linha: l, bruto: bruto ?? valor, coluna: inicioToken - inicioLinha });
 
   while (i < fonte.length) {
     const c = fonte[i];
+    inicioToken = i;
     if (c === '\n') {
       if (aninhamento === 0 && tokens.length && tokens[tokens.length - 1].tipo !== 'linha') empurrar('linha', '\n');
-      linha++; i++; continue;
+      linha++; i++; inicioLinha = i; continue;
     }
     if (c === ' ' || c === '\t' || c === '\r') { i++; continue; }
     if (c === '#') { while (i < fonte.length && fonte[i] !== '\n') i++; continue; }
@@ -50,7 +56,7 @@ export function tokenizar(fonte: string): Token[] {
       let j = i;
       while (j < fonte.length && (ehLetra(fonte[j]) || ehDigito(fonte[j]))) j++;
       const bruto = fonte.slice(i, j), palavra = ACENTOS[bruto] ?? bruto;
-      empurrar(PALAVRAS.has(palavra) ? 'palavra' : 'nome', PALAVRAS.has(palavra) ? palavra : bruto);
+      empurrar(PALAVRAS.has(palavra) ? 'palavra' : 'nome', PALAVRAS.has(palavra) ? palavra : bruto, linha, bruto);
       i = j; continue;
     }
 
@@ -73,7 +79,7 @@ export function tokenizar(fonte: string): Token[] {
         }
         if (d === '{') chaves++;
         if (d === '}') chaves = Math.max(0, chaves - 1);
-        if (d === '\n') linha++;
+        if (d === '\n') { linha++; inicioLinha = j + 1; }
         bruto += d; j++;
       }
       empurrar('texto', bruto, inicio); i = j + 1; continue;

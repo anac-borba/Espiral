@@ -1,6 +1,6 @@
 import type { Expr, Instr, Programa } from './ast.ts';
 
-export type TipoNo = 'valor' | 'lembrar' | 'decisao' | 'laco' | 'ciclo' | 'funcao' | 'saida' | 'quantico' | 'fim-de-ciclo';
+export type TipoNo = 'valor' | 'lembrar' | 'decisao' | 'laco' | 'ciclo' | 'funcao' | 'saida' | 'quantico' | 'fim-de-ciclo' | 'sinal';
 
 export interface No { x: number; y: number; linha: number; tipo: TipoNo; nivel: number }
 export interface Desenho { nos: No[]; tracos: { pontos: [number, number][]; nivel: number }[]; limites: [number, number, number, number] }
@@ -31,9 +31,10 @@ function classificar(s: Instr): { tipo: TipoNo; filhos: Instr[][] } {
     case 'lembrar': return { tipo: temQuantico(s.valor) ? 'quantico' : 'lembrar', filhos: [] };
     case 'supernova': case 'escapar': return { tipo: 'fim-de-ciclo', filhos: [] };
     case 'retornar': return { tipo: 'saida', filhos: [] };
+    case 'emitir': case 'transmitir': return { tipo: 'sinal', filhos: [] };
     case 'atribuir': {
       const f = s.valor.tipo === 'funcao' ? [s.valor.corpo] : [];
-      return { tipo: temQuantico(s.valor) ? 'quantico' : f.length ? 'funcao' : 'valor', filhos: f };
+      return { tipo: temQuantico(s.valor) ? 'quantico' : s.valor.tipo === 'sintonizar' ? 'sinal' : f.length ? 'funcao' : 'valor', filhos: f };
     }
     case 'expr': {
       const ehMostrar = s.expr.tipo === 'chamada' && s.expr.alvo.tipo === 'nome' && s.expr.alvo.nome === 'mostrar';

@@ -1,0 +1,44 @@
+{
+  "name": "espiral-linguagem",
+  "displayName": "Espiral",
+  "description": "Suporte à linguagem Espiral: cores, erros enquanto você digita, autocompletar, ir para a definição, dicas e formatação.",
+  "version": "0.1.0",
+  "publisher": "anac-borba",
+  "license": "MIT",
+  "icon": "icone.png",
+  "repository": { "type": "git", "url": "https://github.com/anac-borba/Espiral" },
+  "homepage": "https://anac-borba.github.io/Espiral/",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Programming Languages", "Formatters", "Linters"],
+  "keywords": ["espiral", "linguagem", "português", "outer wilds"],
+  "main": "./dist/extensao.js",
+  "activationEvents": [],
+  "contributes": {
+    "languages": [{
+      "id": "espiral",
+      "aliases": ["Espiral", "espiral"],
+      "extensions": [".esp"],
+      "configuration": "./language-configuration.json",
+      "icon": { "light": "./icone-arquivo.svg", "dark": "./icone-arquivo.svg" }
+    }],
+    "grammars": [{ "language": "espiral", "scopeName": "source.espiral", "path": "./syntaxes/espiral.tmLanguage.json" }],
+    "commands": [{ "command": "espiral.rodar", "title": "Espiral: rodar o arquivo atual" }]
+  },
+  "scripts": {
+    "build": "esbuild src/extensao.ts src/servidor.ts --bundle --platform=node --format=cjs --target=node18 --external:vscode --outdir=dist",
+    "test": "npm run build && node --test tests/*.test.mjs",
+    "pacote": "npm run build && vsce package --no-dependencies --out espiral.vsix"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1",
+    "vscode-languageserver": "^9.0.1",
+    "vscode-languageserver-textdocument": "^1.0.12"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.2.0",
+    "esbuild": "^0.25.0",
+    "vscode-jsonrpc": "^8.2.1"
+  }
+}

@@ -1,0 +1,20 @@
+# Sondas exploram planetas ao mesmo tempo e transmitem o que encontram.
+# Cada função transmitida roda em paralelo; as mensagens viajam por frequências.
+
+func sonda(planeta, distancia)
+  para trecho de 1 ate distancia
+    mostrar("  sonda em {planeta}: trecho {trecho} de {distancia}")
+  fim
+  emitir "descobertas", "{planeta} respondeu depois de {distancia} trechos"
+fim
+
+transmitir sonda("Mar Profundo", 3)
+transmitir sonda("Gigante Verde", 1)
+transmitir sonda("Cometa Branco", 2)
+
+# O programa principal sintoniza a frequência e espera as três respostas.
+para i de 1 ate 3
+  mensagem = sintonizar "descobertas"
+  mostrar("📡 {mensagem}")
+fim
+mostrar("Todas as sondas responderam.")

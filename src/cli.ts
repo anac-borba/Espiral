@@ -1,16 +1,33 @@
-// Uso: npm run espiral -- programa.esp [--bytecode]
-import { readFileSync } from 'node:fs';
+// espiral                          terminal interativo
+// espiral programa.esp             executa (--bytecode mostra o bytecode, --semente N fixa os sorteios)
+// espiral verificar programa.esp   procura erros sem executar
+// espiral formatar programa.esp    mostra o código formatado (--escrever grava no arquivo)
+import { readFileSync, writeFileSync } from 'node:fs';
+import { verificar } from './analise.ts';
+import { formatar } from './formatador.ts';
 import { executar } from './index.ts';
+import { iniciarRepl } from './repl.ts';
 
-const arquivo = process.argv[2];
-if (!arquivo) {
-  console.error('Uso: npm run espiral -- programa.esp [--bytecode]');
-  process.exit(2);
-}
-const r = executar(readFileSync(arquivo, 'utf8'), { gravar: false });
-if (process.argv.includes('--bytecode')) console.log(r.bytecode + '\n');
-for (const linha of r.saida) console.log(linha);
-if (r.erro) {
-  console.error('\n' + r.erro.message);
-  process.exit(1);
+const args = process.argv.slice(2);
+const ler = (f?: string) => {
+  if (!f) { console.error('Faltou o arquivo .esp'); process.exit(2); }
+  return readFileSync(f, 'utf8');
+};
+
+if (!args.length) iniciarRepl();
+else if (args[0] === 'verificar') {
+  const ds = verificar(ler(args[1]));
+  for (const d of ds) console.log(`${args[1]}:${d.linha}: ${d.gravidade === 'erro' ? 'erro' : 'aviso'}: ${d.mensagem}`);
+  if (!ds.length) console.log('Nenhum problema encontrado.');
+  process.exit(ds.some((d) => d.gravidade === 'erro') ? 1 : 0);
+} else if (args[0] === 'formatar') {
+  const novo = formatar(ler(args[1]));
+  if (args.includes('--escrever')) writeFileSync(args[1], novo);
+  else process.stdout.write(novo);
+} else {
+  const i = args.indexOf('--semente');
+  const r = executar(ler(args[0]), { gravar: false, semente: i >= 0 ? Number(args[i + 1]) : 22 });
+  if (args.includes('--bytecode')) console.log(r.bytecode + '\n');
+  for (const linha of r.saida) console.log(linha);
+  if (r.erro) { console.error('\n' + r.erro.message); process.exit(1); }
 }
