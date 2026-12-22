@@ -1,5 +1,9 @@
 # Espiral
 
+[![Testes](https://github.com/anac-borba/Espiral/actions/workflows/testes.yml/badge.svg)](https://github.com/anac-borba/Espiral/actions/workflows/testes.yml)
+![Cobertura 97%](https://img.shields.io/badge/cobertura-97%25-2ea44f)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6)
+
 *Read in English: [README.en.md](README.en.md)*
 
 Linguagem de programação em português inspirada em **Outer Wilds**, feita do zero, com compilador, máquina virtual, verificação de tipos e extensão para o VS Code. Programas podem rodar dentro de um **loop temporal**, em que tudo se perde no fim de cada volta, menos o que você decide lembrar. Valores podem ficar em **superposição quântica** até alguém observá-los. E todo programa também é desenhado como uma **espiral** que se ramifica, como as conversas escritas que o jogo espalha pelo sistema solar.
@@ -118,6 +122,10 @@ npm run build && python3 -m http.server -d web 8000   # playground em http://loc
 ```
 
 Exemplos em [`exemplos/`](exemplos): sistema solar (loop temporal), lua quântica (superposição), sinais (sondas em paralelo), tradutor (funções e textos) e Fibonacci (recursão com memória).
+
+## Decisões técnicas
+
+As principais escolhas do projeto, com as alternativas e as consequências, estão em [docs/decisoes](docs/decisoes/README.md).
 
 ## Licença
 

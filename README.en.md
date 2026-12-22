@@ -1,5 +1,9 @@
 # Espiral
 
+[![Tests](https://github.com/anac-borba/Espiral/actions/workflows/testes.yml/badge.svg)](https://github.com/anac-borba/Espiral/actions/workflows/testes.yml)
+![Coverage 97%](https://img.shields.io/badge/coverage-97%25-2ea44f)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6)
+
 *Leia em português: [README.md](README.md)*
 
 A programming language in Portuguese inspired by **Outer Wilds**. Programs can run inside a **time loop**, where everything is lost at the end of each lap except what you choose to remember. Values can stay in **quantum superposition** until someone observes them. And every program is also drawn as a branching **spiral**, like the written conversations the game scatters across its solar system.
@@ -90,6 +94,10 @@ npm run build && python3 -m http.server -d web 8000   # playground at http://loc
 ```
 
 Examples in [`exemplos/`](exemplos): solar system (time loop), quantum moon (superposition), translator (functions and strings) and Fibonacci (recursion with memory).
+
+## Technical decisions
+
+The main design choices, with the alternatives and trade-offs, are recorded (in Portuguese) in [docs/decisoes](docs/decisoes/README.md).
 
 ## License
 
