@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createMessageConnection, StreamMessageReader, StreamMessageWriter } from 'vscode-jsonrpc/node.js';
+import { createMessageConnection, StreamMessageReader, StreamMessageWriter } from 'vscode-jsonrpc/node';
 
 test('servidor LSP: diagnósticos, autocompletar, dica, definição e formatação', async () => {
   const proc = spawn(process.execPath, ['dist/servidor.js', '--stdio']);
