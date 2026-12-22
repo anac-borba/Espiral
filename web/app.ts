@@ -1,6 +1,7 @@
 import { executar, Parser } from '../src/index.ts';
 import { desenharEspiral, type Desenho } from '../src/espiral.ts';
 import { PALAVRAS } from '../src/lexico.ts';
+import { MISSOES, verificarMissao } from '../src/expedicao.ts';
 import sistemaSolar from '../exemplos/sistema-solar.esp';
 import luaQuantica from '../exemplos/lua-quantica.esp';
 import tradutor from '../exemplos/tradutor.esp';
@@ -123,20 +124,26 @@ let animacao = 0;
 function rodar() {
   cancelAnimationFrame(animacao);
   const fonte = codigo.value;
-  history.replaceState(null, '', '#c=' + codificar(fonte));
+  if (!expedicao) history.replaceState(null, '', '#c=' + codificar(fonte));
   try { desenho = desenharEspiral(Parser.analisar(fonte)); prepararPo(); } catch { desenho = null; graos = []; }
+  if (expedicao) return verificar(fonte);
   const r = executar(fonte);
+  saida.classList.remove('ok');
   saida.classList.toggle('erro', !!r.erro);
   const linhas = r.saida.map(esc).join('\n');
   saida.innerHTML = r.erro
     ? (linhas ? linhas + '\n' : '') + esc(r.erro.message)
     : (linhas || '<span class="meta">(nada foi mostrado)</span>') + `\n<span class="meta">${r.totalPassos} passos${r.truncado ? ' · linha do tempo resumida' : ''}</span>`;
-  // anima a execução: cada passo acende os pontos da linha que rodou
+  animar(r.passos);
+}
+
+/** Anima a execução: cada passo acende os pontos da espiral da linha que rodou. */
+function animar(passos: { linha: number }[]) {
   aceso = new Map();
   if (!desenho) return pintar();
   const porLinha = new Map<number, number[]>();
   desenho.nos.forEach((n, i) => { const l = porLinha.get(n.linha) ?? []; l.push(i); porLinha.set(n.linha, l); });
-  const passos = r.passos, duracao = Math.min(2600, 300 + passos.length * 18);
+  const duracao = Math.min(2600, 300 + passos.length * 18);
   const inicio = performance.now();
   let ultimo = 0;
   const quadro = (agora: number) => {
@@ -149,6 +156,79 @@ function rodar() {
   };
   animacao = requestAnimationFrame(quadro);
 }
+
+// ---------- expedição (tutorial) ----------
+let expedicao = false, atual = 0;
+let feitas: string[] = [];
+try { feitas = JSON.parse(localStorage.getItem('espiral-expedicao') || '[]'); } catch { feitas = []; }
+const salvarProgresso = () => { try { localStorage.setItem('espiral-expedicao', JSON.stringify(feitas)); } catch { /* sem armazenamento */ } };
+const liberada = (i: number) => i === 0 || feitas.includes(MISSOES[i - 1].id) || feitas.includes(MISSOES[i].id);
+
+function desenharTrilha() {
+  $('trilha').innerHTML = '';
+  MISSOES.forEach((m, i) => {
+    const b = document.createElement('button');
+    b.title = m.planeta; b.disabled = !liberada(i);
+    b.className = i === atual ? 'atual' : feitas.includes(m.id) ? 'feita' : '';
+    b.onclick = () => abrirMissao(i);
+    $('trilha').append(b);
+  });
+  const lista = $('diario-lista'); lista.innerHTML = '';
+  MISSOES.filter((m) => feitas.includes(m.id)).forEach((m) => {
+    const li = document.createElement('li');
+    li.innerHTML = `<b>${esc(m.planeta)}</b><span>${esc(m.diario)}</span>`;
+    lista.append(li);
+  });
+  $('diario').hidden = !expedicao || !lista.children.length;
+}
+
+function abrirMissao(i: number) {
+  atual = i;
+  const m = MISSOES[i];
+  $('m-planeta').textContent = `Planeta ${i + 1} de ${MISSOES.length} · ${m.planeta}`;
+  $('m-conceito').textContent = m.conceito;
+  $('m-historia').textContent = m.historia;
+  $('m-objetivo').textContent = m.objetivo;
+  $('m-dica-txt').textContent = m.dica; $('m-dica-txt').hidden = true;
+  $('nome').textContent = `${m.id}.esp`;
+  codigo.value = m.codigoInicial; atualizarRealce();
+  saida.className = ''; saida.innerHTML = '<span class="meta">Escreva o código e clique em Verificar.</span>';
+  try { desenho = desenharEspiral(Parser.analisar(codigo.value)); } catch { desenho = null; }
+  prepararPo(); aceso.clear(); pintar();
+  desenharTrilha();
+}
+
+function verificar(fonte: string) {
+  const m = MISSOES[atual], v = verificarMissao(m, fonte);
+  const linhas = v.resultado.saida.map(esc).join('\n');
+  saida.classList.toggle('erro', !v.ok); saida.classList.toggle('ok', v.ok);
+  if (v.ok) {
+    if (!feitas.includes(m.id)) { feitas.push(m.id); salvarProgresso(); }
+    const ultima = atual === MISSOES.length - 1;
+    saida.innerHTML = (linhas ? linhas + '\n' : '') + '✓ Missão cumprida. Anotado no diário de bordo.\n' +
+      (ultima ? '<span class="meta">Você chegou ao centro do sistema solar. Expedição completa!</span>' : '<button class="proxima" id="proxima">Próximo planeta ›</button>');
+    if (!ultima) $('proxima').onclick = () => abrirMissao(atual + 1);
+    desenharTrilha();
+  } else {
+    saida.innerHTML = (linhas ? linhas + '\n' : '') + v.mensagens.map(esc).join('\n');
+  }
+  animar(v.resultado.passos);
+}
+
+function alternarModo() {
+  expedicao = !expedicao;
+  document.body.classList.toggle('exp', expedicao);
+  $('capa').hidden = expedicao; $('missao').hidden = !expedicao;
+  $('modo').textContent = expedicao ? 'Playground' : 'Expedição';
+  $('exemplo').hidden = expedicao; $('compartilhar').hidden = expedicao;
+  $('rodar').textContent = expedicao ? 'Verificar ▸' : 'Rodar ▸';
+  if (expedicao) {
+    const proxima = MISSOES.findIndex((m) => !feitas.includes(m.id));
+    abrirMissao(proxima < 0 ? MISSOES.length - 1 : proxima);
+  } else { $('diario').hidden = true; carregar(...EXEMPLOS[exemplo]); }
+}
+$('modo').onclick = alternarModo;
+$('m-dica').onclick = () => { $('m-dica-txt').hidden = !$('m-dica-txt').hidden; };
 
 // ---------- links de compartilhamento (o código vai na URL) ----------
 function codificar(t: string) {
@@ -193,6 +273,7 @@ $('tema').onclick = () => {
 };
 addEventListener('resize', ajustarCanvas);
 
+if (location.hash === '#expedicao') queueMicrotask(alternarModo);
 const compartilhado = location.hash.startsWith('#c=') ? (() => { try { return decodificar(location.hash.slice(3)); } catch { return null; } })() : null;
 ajustarCanvas();
 if (compartilhado) carregar('compartilhado.esp', compartilhado); else carregar(...EXEMPLOS[0]);
