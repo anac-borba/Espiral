@@ -6,7 +6,7 @@ Linguagem de programação em português inspirada em **Outer Wilds**, feita do 
 
 **[Abrir o playground](https://anac-borba.github.io/Espiral/)**
 
-![Playground da Espiral](docs/tela.png)
+![O playground rodando um programa: a espiral acende passo a passo, a linha do tempo volta no tempo e o modo noturno](docs/demo.gif)
 
 ```
 lembrar descobertas = []
@@ -88,8 +88,8 @@ código → léxico → parser → árvore sintática → compilador → bytecod
 - **Parser** ([`src/parser.ts`](src/parser.ts)): descendente recursivo, com precedência de operadores em níveis e mensagens que dizem o que era esperado e o que foi encontrado.
 - **Compilador** ([`src/compilador.ts`](src/compilador.ts)): gera bytecode para uma máquina de pilha, com saltos remendados para `se`, laços, `parar` e `continuar`, e checagens estáticas (`supernova` fora de ciclo, `retornar` fora de função). O bytecode de qualquer programa pode ser visto na aba "Bytecode" do playground.
 - **Máquina virtual** ([`src/vm.ts`](src/vm.ts)): pilha de valores, quadros de chamada com ambientes encadeados (clausuras) e um registro de ciclos. `supernova` desenrola quadros e a pilha até a volta do ciclo, mesmo de dentro de um `para`. Nativas como `mapear` chamam funções da linguagem de forma reentrante.
-- **Depurador que volta no tempo**: a cada instrução a VM grava a linha, o ciclo e as variáveis visíveis. No playground, a linha do tempo permite ir e voltar passo a passo, pular para o começo de uma volta e ver a saída daquele momento.
-- **Espiral** ([`src/espiral.ts`](src/espiral.ts)): cada instrução vira um ponto de uma espiral de Arquimedes; cada bloco abre uma espiral menor que gira no sentido contrário. Passar o mouse sobre um ponto mostra a linha de código, como um tradutor; clicar leva à linha do tempo.
+- **Depurador que volta no tempo**: a cada instrução a VM grava a linha, o ciclo e as variáveis visíveis. No playground, a linha do tempo permite ir e voltar passo a passo, ver as variáveis daquele momento e o resumo de cada ciclo. O playground também tem modo noturno e links que guardam o código na própria URL.
+- **Espiral** ([`src/espiral.ts`](src/espiral.ts)): cada instrução vira um ponto de uma espiral de Arquimedes; cada bloco abre uma espiral menor que gira no sentido contrário. Cada instrução e cada bloco viram pontos e ramos de pó. Ao rodar, os pontos acendem na ordem da execução, e na linha do tempo o ponto da linha atual fica aceso.
 
 ## Ferramentas
 

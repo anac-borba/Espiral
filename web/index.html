@@ -69,6 +69,25 @@ h1{margin:0;font-size:clamp(38px,4.2vw,54px);font-weight:600;letter-spacing:-.03
 #diario li b{display:block;font-weight:600}
 #diario li span{color:var(--suave)}
 @keyframes surgir{from{opacity:0;transform:translateY(6px)}}
+.det-abas{display:flex;gap:18px;padding:10px 20px;border-top:1px solid var(--linha);font-size:12.5px}
+.det-abas button{all:unset;cursor:pointer;color:var(--suave)}
+.det-abas button:hover,.det-abas button.ativa{color:var(--texto)}
+.det-abas button.ativa{font-weight:600}
+#det{border-top:1px solid var(--linha);padding:14px 20px;max-height:220px;overflow:auto;font-size:13px}
+#det>div{display:none}#det>div.ativa{display:block}
+.tempo-topo{display:flex;align-items:center;gap:14px}
+#tempo{flex:1;accent-color:var(--k)}
+#tempo-n{font:12.5px 'JetBrains Mono',monospace;color:var(--suave);min-width:150px;text-align:right}
+#tempo-info{margin-top:12px;display:flex;flex-wrap:wrap;gap:6px}
+.chip{font:12.5px 'JetBrains Mono',monospace;padding:4px 9px;border-radius:7px;background:var(--rodape);border:1px solid var(--borda)}
+.chip b{color:var(--k);font-weight:500}
+#ciclos{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px}
+#ciclos li{display:flex;gap:12px;align-items:baseline}
+#ciclos .num{font-weight:600;min-width:62px}
+#ciclos .fim{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--k);min-width:74px}
+#ciclos .vals{color:var(--suave);font-family:'JetBrains Mono',monospace;font-size:12.5px}
+#bytecode{margin:0;font:12px/1.6 'JetBrains Mono',monospace;color:var(--suave)}
+body.exp .det-abas,body.exp #det{display:none}
 @media (max-width:900px){nav{padding:20px 22px;gap:18px}main{grid-template-columns:1fr;padding:16px 22px 80px;gap:12px}#diario{position:static;width:auto;margin-top:12px}.palco{height:360px;order:-1}}
 </style>
 </head>
@@ -96,6 +115,12 @@ h1{margin:0;font-size:clamp(38px,4.2vw,54px);font-weight:600;letter-spacing:-.03
       <div class="topo"><span id="nome">exemplo.esp</span><button id="compartilhar">Copiar link</button><button id="rodar">Rodar ▸</button></div>
       <div class="area"><pre id="realce" aria-hidden="true"></pre><textarea id="codigo" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Código"></textarea></div>
       <div id="saida"></div>
+      <div class="det-abas" id="det-abas"><button data-p="tempo">Linha do tempo</button><button data-p="ciclos">Ciclos</button><button data-p="bytecode">Bytecode</button></div>
+      <div id="det" hidden>
+        <div data-p="tempo"><div class="tempo-topo"><input type="range" id="tempo" min="0" value="0" aria-label="Passo"><span id="tempo-n"></span></div><div id="tempo-info"></div></div>
+        <div data-p="ciclos"><ol id="ciclos"></ol></div>
+        <div data-p="bytecode"><pre id="bytecode"></pre></div>
+      </div>
     </div>
   </section>
   <div class="palco"><canvas id="ceu"></canvas>

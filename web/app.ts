@@ -1,4 +1,4 @@
-import { executar, Parser } from '../src/index.ts';
+import { executar, Parser, type Resultado } from '../src/index.ts';
 import { desenharEspiral, type Desenho } from '../src/espiral.ts';
 import { PALAVRAS } from '../src/lexico.ts';
 import { MISSOES, verificarMissao } from '../src/expedicao.ts';
@@ -134,8 +134,43 @@ function rodar() {
   saida.innerHTML = r.erro
     ? (linhas ? linhas + '\n' : '') + esc(r.erro.message)
     : (linhas || '<span class="meta">(nada foi mostrado)</span>') + `\n<span class="meta">${r.totalPassos} passos${r.truncado ? ' · linha do tempo resumida' : ''}</span>`;
+  ultimo = r; preencherDetalhes();
   animar(r.passos);
 }
+
+// ---------- detalhes: linha do tempo, ciclos e bytecode ----------
+let ultimo: Resultado | null = null, painel = '';
+const NOMES_FIM: Record<string, string> = { normal: 'fim', supernova: 'supernova', sol: 'sol explodiu', escapar: 'escapou' };
+function preencherDetalhes() {
+  if (!ultimo) return;
+  const t = $<HTMLInputElement>('tempo');
+  t.max = String(Math.max(0, ultimo.passos.length - 1)); t.value = t.max;
+  mostrarPasso();
+  $('ciclos').innerHTML = ultimo.diario.length
+    ? ultimo.diario.map((d) => `<li><span class="num">Ciclo ${d.ciclo}</span><span class="fim">${NOMES_FIM[d.fim] ?? d.fim}</span><span class="vals">${Object.entries(d.valores).map(([k, v]) => `${esc(k)} = ${esc(v)}`).join(' · ') || '—'}</span></li>`).join('')
+    : '<li><span class="vals">Este programa não tem ciclos.</span></li>';
+  $('bytecode').textContent = ultimo.bytecode;
+}
+function mostrarPasso() {
+  if (!ultimo || !ultimo.passos.length) { $('tempo-n').textContent = 'sem passos'; $('tempo-info').innerHTML = ''; return; }
+  const p = ultimo.passos[+$<HTMLInputElement>('tempo').value];
+  $('tempo-n').textContent = `passo ${p.n} · linha ${p.linha}${p.ciclo ? ' · ciclo ' + p.ciclo : ''}`;
+  const vars = Object.entries(p.vars);
+  $('tempo-info').innerHTML = vars.length ? vars.map(([k, v]) => `<span class="chip"><b>${esc(k)}</b> ${esc(v)}</span>`).join('') : '<span class="chip">nenhuma variável ainda</span>';
+  if (painel === 'tempo' && desenho) {
+    cancelAnimationFrame(animacao); aceso = new Map();
+    desenho.nos.forEach((n, i) => { if (n.linha === p.linha) aceso.set(i, 1); });
+    pintar();
+  }
+}
+function abrirPainel(nome: string) {
+  painel = painel === nome ? '' : nome;
+  $('det').hidden = !painel;
+  document.querySelectorAll<HTMLElement>('#det-abas button, #det > div').forEach((el) => el.classList.toggle('ativa', el.dataset.p === painel));
+  if (painel === 'tempo') mostrarPasso(); else { aceso.clear(); pintar(); }
+}
+document.querySelectorAll<HTMLButtonElement>('#det-abas button').forEach((b) => (b.onclick = () => abrirPainel(b.dataset.p!)));
+$('tempo').addEventListener('input', mostrarPasso);
 
 /** Anima a execução: cada passo acende os pontos da espiral da linha que rodou. */
 function animar(passos: { linha: number }[]) {
@@ -145,13 +180,13 @@ function animar(passos: { linha: number }[]) {
   desenho.nos.forEach((n, i) => { const l = porLinha.get(n.linha) ?? []; l.push(i); porLinha.set(n.linha, l); });
   const duracao = Math.min(2600, 300 + passos.length * 18);
   const inicio = performance.now();
-  let ultimo = 0;
+  let feito = 0;
   const quadro = (agora: number) => {
     const ate = Math.min(passos.length, Math.floor(((agora - inicio) / duracao) * passos.length));
     for (const [i, v] of aceso) aceso.set(i, v * 0.9);
-    for (; ultimo < ate; ultimo++) for (const i of porLinha.get(passos[ultimo].linha) ?? []) aceso.set(i, 1);
+    for (; feito < ate; feito++) for (const i of porLinha.get(passos[feito].linha) ?? []) aceso.set(i, 1);
     pintar();
-    if (ultimo < passos.length || [...aceso.values()].some((v) => v > 0.02)) animacao = requestAnimationFrame(quadro);
+    if (feito < passos.length || [...aceso.values()].some((v) => v > 0.02)) animacao = requestAnimationFrame(quadro);
     else { aceso.clear(); pintar(); }
   };
   animacao = requestAnimationFrame(quadro);

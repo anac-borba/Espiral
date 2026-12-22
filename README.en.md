@@ -6,7 +6,7 @@ A programming language in Portuguese inspired by **Outer Wilds**. Programs can r
 
 **[Open the playground](https://anac-borba.github.io/Espiral/)** (interface in Portuguese)
 
-![Espiral playground](docs/tela.png)
+![The playground running a program: the spiral lights up step by step, the timeline rewinds, and night mode](docs/demo.gif)
 
 ```
 lembrar descobertas = []          # remember discoveries
@@ -72,8 +72,8 @@ code → lexer → parser → syntax tree → compiler → bytecode → virtual 
 - **Parser** ([`src/parser.ts`](src/parser.ts)): recursive descent, with operator precedence in levels and messages that say what was expected and what was found.
 - **Compiler** ([`src/compilador.ts`](src/compilador.ts)): generates bytecode for a stack machine, with patched jumps for `se`, loops, `parar` and `continuar`, and static checks (`supernova` outside a cycle, `retornar` outside a function). The bytecode of any program can be seen in the playground's "Bytecode" tab.
 - **Virtual machine** ([`src/vm.ts`](src/vm.ts)): a value stack, call frames with linked environments (closures) and a record of cycles. `supernova` unwinds frames and the stack back to the cycle's lap, even from inside a `para`. Native functions such as `mapear` call the language's own functions reentrantly.
-- **Time-travel debugger**: at every instruction the VM records the line, the cycle and the visible variables. In the playground, the timeline lets you step back and forth, jump to the start of a lap and see the output at that moment.
-- **Spiral** ([`src/espiral.ts`](src/espiral.ts)): each statement becomes a point on an Archimedean spiral, and each block opens a smaller spiral turning the other way. Hovering over a point shows its line of code, like a translator; clicking leads to the timeline.
+- **Time-travel debugger**: at every instruction the VM records the line, the cycle and the visible variables. In the playground, the timeline lets you step back and forth, see the variables at that moment and a summary of each cycle. The playground also has night mode and links that keep the code in the URL itself.
+- **Spiral** ([`src/espiral.ts`](src/espiral.ts)): each statement becomes a point on an Archimedean spiral, and each block opens a smaller spiral turning the other way. Statements and blocks become points and branches of dust. When the program runs, the points light up in execution order, and in the timeline the current line's point stays lit.
 
 ## Run
 
