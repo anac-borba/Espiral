@@ -8,7 +8,7 @@
 
 Linguagem de programação em português inspirada em **Outer Wilds**, feita do zero, com compilador, máquina virtual, verificação de tipos e extensão para o VS Code. Programas podem rodar dentro de um **loop temporal**, em que tudo se perde no fim de cada volta, menos o que você decide lembrar. Valores podem ficar em **superposição quântica** até alguém observá-los. E todo programa também é desenhado como uma **espiral** que se ramifica, como as conversas escritas que o jogo espalha pelo sistema solar.
 
-**[Abrir o playground](https://anac-borba.github.io/Espiral/)**
+**[Abrir o playground](https://anac-borba.github.io/Espiral/)** · **[Extensão para o VS Code](https://marketplace.visualstudio.com/items?itemName=anac-borba.espiral-linguagem)**
 
 ![O playground rodando um programa: a espiral acende passo a passo, a linha do tempo volta no tempo e o modo noturno](docs/demo.gif)
 

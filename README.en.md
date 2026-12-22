@@ -8,7 +8,7 @@
 
 A programming language in Portuguese inspired by **Outer Wilds**. Programs can run inside a **time loop**, where everything is lost at the end of each lap except what you choose to remember. Values can stay in **quantum superposition** until someone observes them. And every program is also drawn as a branching **spiral**, like the written conversations the game scatters across its solar system.
 
-**[Open the playground](https://anac-borba.github.io/Espiral/)** (interface in Portuguese)
+**[Open the playground](https://anac-borba.github.io/Espiral/)** · **[VS Code extension](https://marketplace.visualstudio.com/items?itemName=anac-borba.espiral-linguagem)** (interface in Portuguese)
 
 ![The playground running a program: the spiral lights up step by step, the timeline rewinds, and night mode](docs/demo.gif)
 
