@@ -1,0 +1,44 @@
+# Publica a extensão do VS Code no Visual Studio Marketplace e no Open VSX.
+# Roda quando uma tag de versão (por exemplo v0.2.0) é enviada, ou à mão pela aba Actions.
+# Cada loja só recebe a extensão se o token dela estiver salvo nos segredos do repositório:
+#   VSCE_PAT  -> Visual Studio Marketplace (token do Azure DevOps com escopo Marketplace > Manage)
+#   OVSX_PAT  -> Open VSX (token gerado em open-vsx.org/user-settings/tokens)
+name: Publicar extensão
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: vscode
+    env:
+      VSCE_PAT: ${{ secrets.VSCE_PAT }}
+      OVSX_PAT: ${{ secrets.OVSX_PAT }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
+      - run: npm run pacote
+      - name: Visual Studio Marketplace
+        if: env.VSCE_PAT != ''
+        run: npx vsce publish --packagePath espiral.vsix
+      - name: Open VSX
+        if: env.OVSX_PAT != ''
+        run: |
+          npx --yes ovsx create-namespace anac-borba --pat "$OVSX_PAT" || true
+          npx --yes ovsx publish espiral.vsix --pat "$OVSX_PAT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: espiral-vsix
+          path: vscode/espiral.vsix
