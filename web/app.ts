@@ -1,5 +1,5 @@
-import { executar, Parser, type Resultado } from '../src/index.ts';
-import { desenharEspiral, type Desenho, type TipoNo } from '../src/espiral.ts';
+import { executar, Parser } from '../src/index.ts';
+import { desenharEspiral, type Desenho } from '../src/espiral.ts';
 import { PALAVRAS } from '../src/lexico.ts';
 import sistemaSolar from '../exemplos/sistema-solar.esp';
 import luaQuantica from '../exemplos/lua-quantica.esp';
@@ -7,282 +7,192 @@ import tradutor from '../exemplos/tradutor.esp';
 import fibonacci from '../exemplos/fibonacci.esp';
 
 const EXEMPLOS: [string, string][] = [
-  ['Sistema solar · loop temporal', sistemaSolar],
-  ['Lua quântica · superposição', luaQuantica],
-  ['Tradutor · funções e textos', tradutor],
-  ['Fibonacci · recursão', fibonacci],
+  ['sistema-solar.esp', sistemaSolar],
+  ['lua-quantica.esp', luaQuantica],
+  ['fibonacci.esp', fibonacci],
+  ['tradutor.esp', tradutor],
 ];
-const COR: Record<TipoNo, string> = {
-  valor: '#ece6da', lembrar: '#e3a857', decisao: '#9fc7d9', laco: '#9fc7d9', ciclo: '#ff8a5b',
-  funcao: '#b9a6ff', saida: '#b9d58a', quantico: '#d58ab4', 'fim-de-ciclo': '#ff6b5b', sinal: '#7fe8d4',
-};
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const codigo = $<HTMLTextAreaElement>('codigo');
-let resultado: Resultado | null = null;
-let desenho: Desenho | null = null;
-let passoAtual = -1;
-let aba = 'saida';
-let revelar = 1; // 0..1, animação de "escrita" da espiral
+const codigo = $<HTMLTextAreaElement>('codigo'), realce = $('realce'), saida = $('saida');
+const ceu = $<HTMLCanvasElement>('ceu'), g = ceu.getContext('2d')!;
 
 // ---------- realce de sintaxe ----------
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-function realcar(fonte: string): string {
-  const re = /(#[^\n]*)|("(?:\\.|[^"\\])*"?)|(\b\d+(?:\.\d+)?\b)|([\p{L}_][\p{L}\d_]*)(\s*\()?/gu;
-  let out = '', ultimo = 0;
-  for (const m of fonte.matchAll(re)) {
-    out += esc(fonte.slice(ultimo, m.index));
-    const [tudo, comentario, texto, numero, nome, parentese] = m;
-    if (comentario) out += `<span class="c">${esc(comentario)}</span>`;
-    else if (texto) out += `<span class="s">${esc(texto)}</span>`;
-    else if (numero) out += `<span class="n">${numero}</span>`;
-    else if (nome) {
-      const base = nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-      const cls = base === 'quantico' || base === 'observar' ? 'q' : PALAVRAS.has(base) ? 'k' : parentese ? 'f' : '';
-      out += (cls ? `<span class="${cls}">${esc(nome)}</span>` : esc(nome)) + (parentese ?? '');
-    } else out += esc(tudo);
-    ultimo = m.index! + tudo.length;
-  }
-  return out + esc(fonte.slice(ultimo)) + '\n';
+const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+function colorir(fonte: string): string {
+  return fonte.replace(/(#[^\n]*)|("(?:[^"\\\n]|\\.)*"?)|(\b\d+(?:\.\d+)?\b)|([\p{L}_][\p{L}\p{N}_]*)(\s*\()?|([^#"\p{L}\d_]+)/gu,
+    (m, com, str, num, nome, par, resto) => {
+      if (com) return `<span class="c">${esc(com)}</span>`;
+      if (str) return `<span class="s">${esc(str)}</span>`;
+      if (num) return `<span class="n">${num}</span>`;
+      if (nome) {
+        const base = nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        if (PALAVRAS.has(base)) return `<span class="k">${nome}</span>${par ?? ''}`;
+        return par ? `<span class="f">${nome}</span>${par}` : nome;
+      }
+      return esc(resto ?? m);
+    }) + '\n';
+}
+function atualizarRealce() {
+  realce.innerHTML = colorir(codigo.value);
+  codigo.style.height = '0';
+  codigo.style.height = codigo.scrollHeight + 'px';
 }
 
-function atualizarEditor() {
-  $('realce').innerHTML = realcar(codigo.value);
-  const n = codigo.value.split('\n').length;
-  const linhaAtual = passoAtual >= 0 && resultado ? resultado.passos[passoAtual]?.linha : -1;
-  $('numeros').innerHTML = Array.from({ length: n }, (_, i) => `<div class="${i + 1 === linhaAtual ? 'atual' : ''}">${i + 1}</div>`).join('');
-  sincronizarRolagem();
-}
-function sincronizarRolagem() {
-  $('realce').scrollTop = codigo.scrollTop;
-  $('realce').scrollLeft = codigo.scrollLeft;
-  $('numeros').scrollTop = codigo.scrollTop;
-  posicionarFaixa();
-}
-function posicionarFaixa() {
-  const f = $('faixa');
-  const linha = passoAtual >= 0 && resultado && aba === 'tempo' ? resultado.passos[passoAtual]?.linha : 0;
-  if (!linha) { f.style.display = 'none'; return; }
-  f.style.display = 'block';
-  f.style.top = `${16 + (linha - 1) * 23 - codigo.scrollTop}px`;
+// ---------- espiral de pó ----------
+interface Grao { x: number; y: number; r: number; a: number; cor: number }
+let desenho: Desenho | null = null, graos: Grao[] = [];
+let aceso = new Map<number, number>(); // índice do nó -> brilho (0..1)
+
+function noturno() { return document.documentElement.dataset.tema === 'noite'; }
+function paleta() {
+  return noturno() ? ['#f2f2f5', '#c9cdf5', '#8d9bff', '#ff8a4c'] : ['#1b1d33', '#1b1d33', '#5b6bd6', '#e8692a'];
 }
 
-codigo.addEventListener('input', () => { atualizarEditor(); agendar(); });
-codigo.addEventListener('scroll', sincronizarRolagem);
-codigo.addEventListener('keydown', (e) => {
-  if (e.key === 'Tab') {
-    e.preventDefault();
-    const { selectionStart: a, selectionEnd: b } = codigo;
-    codigo.setRangeText('  ', a, b, 'end');
-    atualizarEditor();
+function semear(seed: number) {
+  let s = seed;
+  const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const gauss = () => { let u = 0; for (let i = 0; i < 4; i++) u += rnd(); return u / 2 - 1; };
+  return { rnd, gauss };
+}
+
+/** Transforma os traços da espiral em grãos de pó (pontinhos), espaçados pelo comprimento do arco. */
+function escalaAtual() {
+  const r = ceu.getBoundingClientRect();
+  if (!desenho) return 1;
+  const [x0, y0, x1, y1] = desenho.limites;
+  return (Math.min(r.width, r.height) * 0.62) / Math.max(x1 - x0, y1 - y0, 1e-6);
+}
+function prepararPo() {
+  graos = [];
+  if (!desenho) return;
+  const { rnd, gauss } = semear(11), px = 1 / escalaAtual(), passoArco = 3.2 * px;
+  for (const t of desenho.tracos) {
+    let resto = 0;
+    for (let i = 1; i < t.pontos.length; i++) {
+      const [x0, y0] = t.pontos[i - 1], [x1, y1] = t.pontos[i];
+      const seg = Math.hypot(x1 - x0, y1 - y0);
+      resto += seg;
+      while (resto >= passoArco) {
+        resto -= passoArco;
+        const f = seg ? 1 - resto / seg : 0, x = x0 + (x1 - x0) * f, y = y0 + (y1 - y0) * f;
+        for (let j = 0; j < (rnd() < 0.4 ? 2 : 1); j++) {
+          const grande = rnd() < 0.06, sp = (t.nivel ? 1.1 : 1.6) * px;
+          graos.push({ x: x + gauss() * sp, y: y + gauss() * sp, r: grande ? 1.6 + rnd() : 0.55 + rnd() * 0.75, a: grande ? 0.95 : 0.35 + rnd() * 0.5, cor: (rnd() * 3) | 0 });
+        }
+      }
+    }
   }
-  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); rodar(true); }
-});
+}
+
+function ajustarCanvas() {
+  const dpr = Math.min(devicePixelRatio || 1, 2), r = ceu.getBoundingClientRect();
+  ceu.width = r.width * dpr; ceu.height = r.height * dpr;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  prepararPo();
+  pintar();
+}
+
+function pintar() {
+  const r = ceu.getBoundingClientRect();
+  g.clearRect(0, 0, r.width, r.height);
+  if (!desenho) return;
+  const [x0, y0, x1, y1] = desenho.limites;
+  // a espiral ocupa no máximo ~62% do palco, para respirar
+  const esc = escalaAtual();
+  const ox = r.width / 2 - ((x0 + x1) / 2) * esc, oy = r.height / 2 - ((y0 + y1) / 2) * esc;
+  const cores = paleta();
+  for (const p of graos) {
+    g.globalAlpha = p.a; g.fillStyle = cores[p.cor];
+    g.beginPath(); g.arc(ox + p.x * esc, oy + p.y * esc, p.r, 0, 7); g.fill();
+  }
+  desenho.nos.forEach((n, i) => {
+    const luz = aceso.get(i) ?? 0, x = ox + n.x * esc, y = oy + n.y * esc;
+    if (luz > 0) {
+      g.globalAlpha = luz * 0.35; g.fillStyle = cores[3];
+      g.beginPath(); g.arc(x, y, 9 + luz * 8, 0, 7); g.fill();
+    }
+    g.globalAlpha = 1; g.fillStyle = luz > 0.05 ? cores[3] : cores[0];
+    g.beginPath(); g.arc(x, y, (n.nivel ? 2.6 : 3.4) + luz * 2, 0, 7); g.fill();
+  });
+  g.globalAlpha = 1;
+}
 
 // ---------- execução ----------
-let temporizador = 0;
-function agendar() { clearTimeout(temporizador); temporizador = window.setTimeout(() => rodar(false), 500); }
-
-function rodar(animar: boolean) {
+let animacao = 0;
+function rodar() {
+  cancelAnimationFrame(animacao);
   const fonte = codigo.value;
-  const t0 = performance.now();
-  resultado = executar(fonte, { semente: animar ? (Date.now() % 100000) : 22 });
-  const ms = performance.now() - t0;
-  try { desenho = desenharEspiral(Parser.analisar(fonte)); } catch { /* mantém o desenho anterior se a sintaxe estiver quebrada */ }
-  passoAtual = resultado.passos.length - 1;
-  const est = $('estado');
-  if (resultado.erro) {
-    est.className = 'estado erro';
-    est.textContent = resultado.erro.message;
-  } else {
-    est.className = 'estado';
-    const ciclos = resultado.eventos.length;
-    est.textContent = `Executou ${resultado.totalPassos.toLocaleString('pt-BR')} passos em ${ms.toFixed(1)} ms` +
-      (ciclos ? ` · ${ciclos} ${ciclos === 1 ? 'ciclo' : 'ciclos'}` : '') + (resultado.truncado ? ' · gravação limitada aos primeiros 20 mil passos' : '');
-  }
-  if (animar) { revelar = 0; animarRevelacao(); }
-  atualizarEditor();
-  mostrarAba();
-  desenhar();
-}
-
-function animarRevelacao() {
+  history.replaceState(null, '', '#c=' + codificar(fonte));
+  try { desenho = desenharEspiral(Parser.analisar(fonte)); prepararPo(); } catch { desenho = null; graos = []; }
+  const r = executar(fonte);
+  saida.classList.toggle('erro', !!r.erro);
+  const linhas = r.saida.map(esc).join('\n');
+  saida.innerHTML = r.erro
+    ? (linhas ? linhas + '\n' : '') + esc(r.erro.message)
+    : (linhas || '<span class="meta">(nada foi mostrado)</span>') + `\n<span class="meta">${r.totalPassos} passos${r.truncado ? ' · linha do tempo resumida' : ''}</span>`;
+  // anima a execução: cada passo acende os pontos da linha que rodou
+  aceso = new Map();
+  if (!desenho) return pintar();
+  const porLinha = new Map<number, number[]>();
+  desenho.nos.forEach((n, i) => { const l = porLinha.get(n.linha) ?? []; l.push(i); porLinha.set(n.linha, l); });
+  const passos = r.passos, duracao = Math.min(2600, 300 + passos.length * 18);
   const inicio = performance.now();
-  const quadro = (t: number) => {
-    revelar = Math.min(1, (t - inicio) / 1100);
-    desenhar();
-    if (revelar < 1) requestAnimationFrame(quadro);
+  let ultimo = 0;
+  const quadro = (agora: number) => {
+    const ate = Math.min(passos.length, Math.floor(((agora - inicio) / duracao) * passos.length));
+    for (const [i, v] of aceso) aceso.set(i, v * 0.9);
+    for (; ultimo < ate; ultimo++) for (const i of porLinha.get(passos[ultimo].linha) ?? []) aceso.set(i, 1);
+    pintar();
+    if (ultimo < passos.length || [...aceso.values()].some((v) => v > 0.02)) animacao = requestAnimationFrame(quadro);
+    else { aceso.clear(); pintar(); }
   };
-  requestAnimationFrame(quadro);
+  animacao = requestAnimationFrame(quadro);
 }
 
-// ---------- espiral ----------
-const tela = $<HTMLCanvasElement>('tela');
-let transformar = { s: 1, ox: 0, oy: 0 };
-function desenhar() {
-  const caixa = $('ceu').getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio);
-  tela.width = caixa.width * dpr; tela.height = caixa.height * dpr;
-  const g = tela.getContext('2d')!;
-  g.scale(dpr, dpr);
-  g.clearRect(0, 0, caixa.width, caixa.height);
-  if (!desenho) return;
-  const [x0, y0, x1, y1] = desenho.limites, pad = 46;
-  const s = Math.min((caixa.width - 2 * pad) / (x1 - x0 || 1), (caixa.height - 2 * pad - 24) / (y1 - y0 || 1));
-  transformar = { s, ox: caixa.width / 2 - ((x0 + x1) / 2) * s, oy: caixa.height / 2 - ((y0 + y1) / 2) * s - 6 };
-  const P = (x: number, y: number): [number, number] => [transformar.ox + x * s, transformar.oy + y * s];
-  g.lineCap = 'round'; g.lineJoin = 'round';
+// ---------- links de compartilhamento (o código vai na URL) ----------
+function codificar(t: string) {
+  const bytes = new TextEncoder().encode(t);
+  let bin = ''; bytes.forEach((b) => (bin += String.fromCharCode(b)));
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function decodificar(s: string) {
+  const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/'));
+  return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+}
+function aviso(texto: string) {
+  const a = $('aviso'); a.textContent = texto; a.classList.add('on');
+  setTimeout(() => a.classList.remove('on'), 1600);
+}
 
-  // Traços, revelados aos poucos do centro para fora.
-  for (const t of desenho.tracos) {
-    const n = Math.max(2, Math.floor(t.pontos.length * revelar));
-    g.strokeStyle = t.nivel === 0 ? 'rgba(227,168,87,.85)' : t.nivel === 1 ? 'rgba(227,168,87,.55)' : 'rgba(159,199,217,.45)';
-    g.lineWidth = t.nivel === 0 ? 2.2 : t.nivel === 1 ? 1.5 : 1.1;
-    g.beginPath();
-    t.pontos.slice(0, n).forEach(([x, y], i) => { const [px, py] = P(x, y); i ? g.lineTo(px, py) : g.moveTo(px, py); });
-    g.stroke();
+// ---------- eventos ----------
+let exemplo = 0;
+function carregar(nome: string, fonte: string) {
+  $('nome').textContent = nome; codigo.value = fonte; atualizarRealce(); rodar();
+}
+codigo.addEventListener('input', atualizarRealce);
+codigo.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); rodar(); }
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    const i = codigo.selectionStart;
+    codigo.setRangeText('  ', i, codigo.selectionEnd, 'end'); atualizarRealce();
   }
-  // Pontos.
-  const linhaAtual = passoAtual >= 0 && resultado ? resultado.passos[passoAtual]?.linha : -1;
-  const visiveis = Math.ceil(desenho.nos.length * revelar);
-  desenho.nos.slice(0, visiveis).forEach((no) => {
-    const [px, py] = P(no.x, no.y), r = no.nivel === 0 ? 4.5 : no.nivel === 1 ? 3.6 : 3;
-    if (no.linha === linhaAtual && aba === 'tempo') {
-      g.fillStyle = 'rgba(227,168,87,.22)';
-      g.beginPath(); g.arc(px, py, r + 9, 0, 7); g.fill();
-    }
-    g.fillStyle = COR[no.tipo];
-    g.beginPath(); g.arc(px, py, r, 0, 7); g.fill();
-    if (no.tipo === 'quantico') { g.strokeStyle = 'rgba(213,138,180,.6)'; g.lineWidth = 1; g.beginPath(); g.arc(px, py, r + 4, 0, 7); g.stroke(); }
-  });
-}
-addEventListener('resize', desenhar);
-
-// Tradutor: passar o mouse sobre um ponto mostra a linha de código.
-function noPerto(ev: MouseEvent) {
-  if (!desenho) return null;
-  const r = tela.getBoundingClientRect(), mx = ev.clientX - r.left, my = ev.clientY - r.top;
-  let melhor = null, dist = 14;
-  for (const no of desenho.nos) {
-    const d = Math.hypot(transformar.ox + no.x * transformar.s - mx, transformar.oy + no.y * transformar.s - my);
-    if (d < dist) { dist = d; melhor = no; }
-  }
-  return melhor ? { no: melhor, mx, my } : null;
-}
-tela.addEventListener('mousemove', (ev) => {
-  const t = $('tradutor'), achado = noPerto(ev);
-  if (!achado) { t.style.display = 'none'; tela.style.cursor = 'default'; return; }
-  const linha = codigo.value.split('\n')[achado.no.linha - 1]?.trim() ?? '';
-  t.innerHTML = `<b>linha ${achado.no.linha}</b>\n${esc(linha)}`;
-  t.style.display = 'block';
-  t.style.left = `${Math.min(achado.mx + 14, tela.clientWidth - 370)}px`;
-  t.style.top = `${achado.my + 14}px`;
-  tela.style.cursor = 'pointer';
 });
-tela.addEventListener('mouseleave', () => { $('tradutor').style.display = 'none'; });
-tela.addEventListener('click', (ev) => {
-  const achado = noPerto(ev);
-  if (!achado || !resultado) return;
-  const i = resultado.passos.findIndex((p) => p.linha === achado.no.linha);
-  if (i >= 0) { passoAtual = i; trocarAba('tempo'); }
-});
+$('rodar').onclick = rodar;
+$('exemplo').onclick = () => { exemplo = (exemplo + 1) % EXEMPLOS.length; carregar(...EXEMPLOS[exemplo]); };
+$('compartilhar').onclick = async () => {
+  const url = location.origin + location.pathname + '#c=' + codificar(codigo.value);
+  try { await navigator.clipboard.writeText(url); aviso('Link copiado'); } catch { history.replaceState(null, '', url); aviso('Link na barra de endereço'); }
+};
+$('tema').onclick = () => {
+  const noite = !noturno();
+  if (noite) document.documentElement.dataset.tema = 'noite'; else delete document.documentElement.dataset.tema;
+  try { localStorage.setItem('espiral-tema', noite ? 'noite' : 'dia'); } catch { /* sem armazenamento */ }
+  pintar();
+};
+addEventListener('resize', ajustarCanvas);
 
-// ---------- abas ----------
-document.querySelectorAll<HTMLButtonElement>('#abas button').forEach((b) => b.addEventListener('click', () => trocarAba(b.dataset.aba!)));
-function trocarAba(nova: string) {
-  aba = nova;
-  document.querySelectorAll<HTMLButtonElement>('#abas button').forEach((b) => b.classList.toggle('ativa', b.dataset.aba === aba));
-  mostrarAba();
-  atualizarEditor();
-  desenhar();
-}
-
-function mostrarAba() {
-  const c = $('conteudo');
-  if (!resultado) { c.innerHTML = ''; return; }
-  if (aba === 'saida') {
-    c.innerHTML = `<div class="saida">${resultado.saida.map(esc).join('\n') || '<span class="apagada">(o programa não mostrou nada)</span>'}${resultado.erro ? `\n<span style="color:#ff9b8a">${esc(resultado.erro.message)}</span>` : ''}</div>`;
-  } else if (aba === 'tempo') mostrarLinhaDoTempo();
-  else if (aba === 'diario') {
-    c.innerHTML = resultado.diario.length
-      ? `<div class="diario">${resultado.diario.map((d) => `<div class="entrada"><h4>Ciclo ${d.ciclo}<span>${{ normal: 'chegou ao fim da volta', supernova: 'terminou em supernova', sol: 'o sol explodiu', escapar: 'escapou do loop' }[d.fim]}</span></h4>${Object.entries(d.valores).map(([k, v]) => `<div>${esc(k)} = ${esc(v)}</div>`).join('') || '<div style="opacity:.5">nada foi lembrado</div>'}</div>`).join('')}</div>`
-      : '<p class="saida apagada">Este programa não usa "ciclo". Experimente o exemplo do sistema solar.</p>';
-  } else if (aba === 'guia') c.innerHTML = GUIA;
-  else c.innerHTML = `<div class="bytecode">${esc(resultado.bytecode)}</div>`;
-}
-
-function mostrarLinhaDoTempo() {
-  const c = $('conteudo'), r = resultado!;
-  if (!r.passos.length) { c.innerHTML = '<p class="saida apagada">Nenhum passo gravado.</p>'; return; }
-  const total = r.passos.length;
-  const marcas = r.eventos.map((e) => `<span style="left:${(e.passo / Math.max(1, total - 1)) * 100}%" title="Ciclo ${e.ciclo}">${e.ciclo}</span>`).join('');
-  c.innerHTML = `
-    <div class="controles">
-      <button id="tInicio" title="Início">⏮</button><button id="tVoltar" title="Passo anterior">◀</button>
-      <button id="tAvancar" title="Próximo passo">▶</button><button id="tFim" title="Fim">⏭</button>
-      <button id="tCiclo" title="Voltar ao começo do ciclo">↺ ciclo</button>
-      <span class="info" id="tInfo"></span>
-    </div>
-    <div class="trilho"><input type="range" id="tTrilho" min="0" max="${total - 1}" value="${passoAtual}"><div class="marcas">${marcas}</div></div>
-    <table id="tVars"></table>
-    <div class="saida" id="tSaida" style="margin-top:12px"></div>`;
-  const ir = (i: number) => { passoAtual = Math.max(0, Math.min(total - 1, i)); preencher(); atualizarEditor(); desenhar(); };
-  $('tTrilho').addEventListener('input', (e) => ir(+(e.target as HTMLInputElement).value));
-  $('tInicio').onclick = () => ir(0);
-  $('tFim').onclick = () => ir(total - 1);
-  $('tVoltar').onclick = () => ir(passoAtual - 1);
-  $('tAvancar').onclick = () => ir(passoAtual + 1);
-  $('tCiclo').onclick = () => {
-    // Rebobina até o começo da volta atual (ou da anterior, se já estiver no começo).
-    const anteriores = r.eventos.filter((e) => e.passo <= passoAtual);
-    const alvo = anteriores.length ? (anteriores.at(-1)!.passo === passoAtual && anteriores.length > 1 ? anteriores.at(-2)! : anteriores.at(-1)!) : null;
-    ir(alvo ? alvo.passo : 0);
-  };
-  const preencher = () => {
-    const p = r.passos[passoAtual];
-    ($('tTrilho') as HTMLInputElement).value = String(passoAtual);
-    $('tInfo').textContent = `passo ${passoAtual + 1} de ${total}${p.ciclo ? ` · ciclo ${p.ciclo}` : ''} · linha ${p.linha}${p.funcao !== 'principal' ? ` · em ${p.funcao}()` : ''}`;
-    const vars = Object.entries(p.vars);
-    $('tVars').innerHTML = vars.length ? vars.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('') : '<tr><td colspan="2" style="color:var(--fraco)">Nenhuma variável ainda.</td></tr>';
-    $('tSaida').innerHTML = r.saida.map((s, i) => `<div class="${i < p.saida ? '' : 'apagada'}">${esc(s)}</div>`).join('');
-  };
-  preencher();
-}
-
-const GUIA = `<div class="guia">
-<h3>O básico</h3><pre>nome = "Hearth"            <span class="c"># variáveis</span>
-idade = 22
-se idade >= 18 e nome != ""
-  mostrar("Olá, {nome}!")  <span class="c"># {expr} dentro do texto</span>
-senao
-  mostrar("Ainda não.")
-fim</pre>
-<h3>Laços e funções</h3><pre>para i de 1 ate 10 passo 2
-  mostrar(i)
-fim
-para planeta em ["Vale", "Mar"]
-  mostrar(planeta.maiusculas())
-fim
-func dobro(x)
-  retornar x * 2
-fim
-triplo = func(x) => x * 3</pre>
-<h3>Loop temporal</h3><p>Um <code>ciclo</code> repete o bloco como um loop no tempo. Tudo o que for criado dentro da volta some no fim dela, menos o que for guardado com <code>lembrar</code>. <code>supernova</code> encerra a volta na hora e <code>escapar</code> sai do loop. Se uma volta passar de 220 mil passos, o sol explode sozinho.</p><pre>lembrar tentativas = 0
-ciclo ate tentativas == 3
-  tentativas += 1
-  se tentativas < 3
-    supernova
-  fim
-fim</pre>
-<h3>Valores quânticos</h3><p>Um valor <code>quantico</code> está em todas as possibilidades ao mesmo tempo, e as contas acontecem em todas elas. <code>observar</code> escolhe uma, e a variável não muda mais. Um valor quântico não pode decidir um <code>se</code> sem ser observado.</p><pre>lua = quantico ["Gigante", "Mar", "Polo"]
-mostrar(lua)              <span class="c"># ⟨"Gigante" | "Mar" | "Polo"⟩</span>
-onde = observar lua</pre>
-<h3>Funções prontas</h3><p>mostrar, tamanho, texto, numero, tipo, intervalo, possibilidades, eh_quantico, arredondar, raiz, absoluto, minimo, maximo, piso, chaves, aleatorio, ciclo_atual. Listas têm adicionar, remover, contem, posicao, juntar, ordenar, inverter, mapear, filtrar e reduzir; textos têm maiusculas, minusculas, aparar, contem, dividir e trocar.</p>
-</div>`;
-
-// ---------- início ----------
-const sel = $<HTMLSelectElement>('exemplos');
-EXEMPLOS.forEach(([nome], i) => sel.add(new Option(nome, String(i))));
-sel.addEventListener('change', () => { codigo.value = EXEMPLOS[+sel.value][1]; codigo.scrollTop = 0; rodar(true); });
-$('rodar').addEventListener('click', () => rodar(true));
-codigo.value = EXEMPLOS[0][1];
-rodar(true);
+const compartilhado = location.hash.startsWith('#c=') ? (() => { try { return decodificar(location.hash.slice(3)); } catch { return null; } })() : null;
+ajustarCanvas();
+if (compartilhado) carregar('compartilhado.esp', compartilhado); else carregar(...EXEMPLOS[0]);
