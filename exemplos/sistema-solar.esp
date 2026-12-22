@@ -1,0 +1,29 @@
+# Uma expedição pelo sistema solar, um planeta por ciclo.
+# O que for "lembrado" sobrevive quando o sol explode e o ciclo recomeça.
+
+sistema = [
+  {nome: "Vale Cinzento", agua: falso},
+  {nome: "Gêmeos de Areia", agua: falso},
+  {nome: "Mar Profundo", agua: verdadeiro},
+  {nome: "Lua Quebrada", agua: falso},
+  {nome: "Gigante Verde", agua: verdadeiro},
+  {nome: "Cometa Branco", agua: verdadeiro},
+]
+
+lembrar descobertas = []
+lembrar proximo = 0
+
+ciclo ate tamanho(descobertas) == 3
+  planeta = sistema[proximo]
+  proximo += 1
+
+  se nao planeta.agua
+    mostrar("Ciclo {ciclo_atual()}: {planeta.nome} está seco. O sol explode...")
+    supernova
+  fim
+
+  descobertas.adicionar(planeta.nome)
+  mostrar("Ciclo {ciclo_atual()}: água em {planeta.nome}!")
+fim
+
+mostrar("Diário de bordo: {descobertas.juntar(", ")}")

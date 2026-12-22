@@ -1,0 +1,21 @@
+# Recursão e memória: cada valor calculado fica guardado num objeto.
+
+memo = {}
+
+func fib(n)
+  se n < 2
+    retornar n
+  fim
+  chave = texto(n)
+  se memo[chave] != nulo
+    retornar memo[chave]
+  fim
+  valor = fib(n - 1) + fib(n - 2)
+  memo[chave] = valor
+  retornar valor
+fim
+
+para n de 0 ate 15 passo 3
+  mostrar("fib({n}) = {fib(n)}")
+fim
+mostrar("fib(60) = {fib(60)}")

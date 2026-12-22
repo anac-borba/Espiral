@@ -1,0 +1,34 @@
+# Funções, listas e textos: decifrando uma mensagem antiga.
+
+func decifrar(mensagem, deslocamento)
+  alfabeto = "abcdefghijklmnopqrstuvwxyz"
+  resultado = ""
+  para letra em mensagem
+    posicao = -1
+    para i de 0 ate 25
+      se alfabeto[i] == letra
+        posicao = i
+        parar
+      fim
+    fim
+    se posicao == -1
+      resultado += letra
+    senao
+      resultado += alfabeto[(posicao + deslocamento) % 26]
+    fim
+  fim
+  retornar resultado
+fim
+
+cifrada = "gtwt lx ixkwx gh heah wh ngboxklh"
+para tentativa de 1 ate 26
+  texto_claro = decifrar(cifrada, tentativa)
+  se texto_claro.contem("olho")
+    mostrar("Deslocamento {tentativa}: {texto_claro}")
+  fim
+fim
+
+# Funções também são valores.
+quadrados = intervalo(1, 6).mapear(func(n) => n * n)
+pares = quadrados.filtrar(func(n) => n % 2 == 0)
+mostrar("Quadrados: {quadrados} · Pares: {pares}")

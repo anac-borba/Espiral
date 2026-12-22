@@ -1,0 +1,22 @@
+# A lua quântica está em todos os lugares ao mesmo tempo... até alguém olhar.
+
+lua = quantico ["Gigante Verde", "Mar Profundo", "Polo Sul", "Cometa Branco"]
+mostrar("Antes de observar, a lua está em: {lua}")
+
+# Contas com valores quânticos acontecem em todas as possibilidades de uma vez.
+distancia = quantico [1, 2, 3] * 1000
+mostrar("Distâncias possíveis (km): {distancia}")
+
+viagem = func(km) => km / 250
+mostrar("Horas de viagem possíveis: {viagem(distancia)}")
+
+# Observar escolhe uma possibilidade, e ela não muda mais.
+onde = observar lua
+mostrar("Observada em: {onde}")
+mostrar("Olhando de novo: {observar lua}")
+
+se observar distancia > 1500
+  mostrar("Longe demais para esta volta.")
+senao
+  mostrar("Dá para chegar antes de o sol explodir.")
+fim

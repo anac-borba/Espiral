@@ -1,0 +1,470 @@
+import type { Op, Proto } from './compilador.ts';
+import { ErroEspiral } from './erros.ts';
+import {
+  Ambiente, ehObjeto, ehQuantico, formatar, formatarNumero, iguais, lista, tipoDe, verdadeiro,
+  type Funcao, type Lista, type Nativa, type Quantico, type Valor,
+} from './valores.ts';
+
+export interface Opcoes {
+  /** Semente dos sorteios (observações quânticas e `aleatorio`). Mesma semente, mesma execução. */
+  semente?: number;
+  /** Instruções que um ciclo pode executar antes de o sol explodir sozinho. */
+  passosPorCiclo?: number;
+  maxCiclos?: number;
+  /** Limite total de instruções, para um laço infinito fora de ciclo não travar a página. */
+  maxPassos?: number;
+  /** Gravar cada passo para o depurador que volta no tempo. */
+  gravar?: boolean;
+  maxGravacoes?: number;
+}
+
+/** Um instante da execução, como o depurador mostra. */
+export interface Passo {
+  n: number;
+  linha: number;
+  ciclo: number;
+  funcao: string;
+  vars: Record<string, string>;
+  saida: number;
+}
+export interface EntradaDiario { ciclo: number; fim: 'normal' | 'supernova' | 'sol' | 'escapar'; valores: Record<string, string>; linha: number }
+export interface EventoCiclo { passo: number; ciclo: number; linha: number }
+
+interface Quadro { proto: Proto; ip: number; amb: Ambiente; base: number }
+interface RegistroCiclo { quadro: number; fimVolta: number; saida: number; numero: number; altura: number; fora: Ambiente; passos: number; linha: number }
+interface Iterador { tipo: 'iterador'; itens: Valor[]; i: number }
+
+const mulberry32 = (a: number) => () => {
+  a |= 0; a = (a + 0x6d2b79f5) | 0;
+  let t = Math.imul(a ^ (a >>> 15), 1 | a);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+export class VM {
+  private pilha: (Valor | Iterador)[] = [];
+  private quadros: Quadro[] = [];
+  private ciclos: RegistroCiclo[] = [];
+  private globais = new Ambiente();
+  private nativas = new Map<string, Nativa>();
+  private sortear: () => number;
+  private linha = 0;
+  private contador = 0;
+  private op: Required<Opcoes>;
+
+  readonly saida: string[] = [];
+  readonly passos: Passo[] = [];
+  readonly eventos: EventoCiclo[] = [];
+  readonly diario: EntradaDiario[] = [];
+  truncado = false;
+
+  constructor(opcoes: Opcoes = {}) {
+    this.op = { semente: 22, passosPorCiclo: 220_000, maxCiclos: 10_000, maxPassos: 5_000_000, gravar: true, maxGravacoes: 20_000, ...opcoes };
+    this.sortear = mulberry32(this.op.semente);
+    this.registrarNativas();
+  }
+
+  get totalPassos() { return this.contador; }
+
+  executar(principal: Proto) {
+    this.quadros.push({ proto: principal, ip: 0, amb: this.globais, base: 0 });
+    this.rodar(1);
+  }
+
+  private erro(msg: string): never { throw new ErroEspiral('execucao', msg, this.linha); }
+
+  // ---------- laço principal ----------
+  /** Executa até a pilha de quadros ficar menor que `ate` (permite chamadas reentrantes das nativas). */
+  private rodar(ate: number): Valor {
+    let retorno: Valor = null;
+    while (this.quadros.length >= ate) {
+      const q = this.quadros[this.quadros.length - 1];
+      const ins: Op = q.proto.codigo[q.ip++];
+      this.linha = ins.linha || this.linha;
+      switch (ins.op) {
+        case 'LINHA': this.aoMudarDeLinha(ins.a as number); break;
+        case 'CONST': this.pilha.push(q.proto.constantes[ins.a as number]); break;
+        case 'DESCARTAR': this.pilha.pop(); break;
+        case 'DUPLICAR': this.pilha.push(this.pilha[this.pilha.length - 1]); break;
+        case 'DUPLICAR2': { const n = this.pilha.length; this.pilha.push(this.pilha[n - 2], this.pilha[n - 1]); break; }
+        case 'CARREGAR': this.pilha.push(this.carregar(ins.a as string, q.amb)); break;
+        case 'ATRIBUIR': {
+          const v = this.tirar(), nome = ins.a as string;
+          (q.amb.procurar(nome) ?? q.amb).vars.set(nome, v);
+          break;
+        }
+        case 'SE_LEMBRADO': if (this.memoria(q).lembrados.has(ins.b as string)) q.ip = ins.a as number; break;
+        case 'LEMBRAR': { const m = this.memoria(q), nome = ins.a as string; m.vars.set(nome, this.tirar()); m.lembrados.add(nome); break; }
+        case 'PULAR': q.ip = ins.a as number; break;
+        case 'SE_FALSO': if (!this.decidir(this.tirar())) q.ip = ins.a as number; break;
+        case 'SE_FALSO_MANTER': if (!this.decidir(this.topo())) q.ip = ins.a as number; break;
+        case 'SE_VERDADEIRO_MANTER': if (this.decidir(this.topo())) q.ip = ins.a as number; break;
+        case 'BINARIO': { const d = this.tirar(), e = this.tirar(); this.pilha.push(this.binario(ins.a as string, e, d)); break; }
+        case 'NEGAR': this.pilha.push(this.mapearQuantico([this.tirar()], ([v]) => { if (typeof v !== 'number') this.erro(`não dá para negar um valor do tipo ${tipoDe(v)}`); return -v; })); break;
+        case 'NAO': this.pilha.push(this.mapearQuantico([this.tirar()], ([v]) => !verdadeiro(v))); break;
+        case 'JUNTAR_TEXTO': {
+          const partes = this.pilha.splice(this.pilha.length - (ins.a as number)) as Valor[];
+          // Na interpolação, um valor quântico aparece com todas as possibilidades: ⟨a | b⟩.
+          this.pilha.push(partes.map((v) => formatar(v)).join(''));
+          break;
+        }
+        case 'LISTA': this.pilha.push(lista(this.pilha.splice(this.pilha.length - (ins.a as number)) as Valor[])); break;
+        case 'OBJETO': {
+          const n = ins.a as number, itens = this.pilha.splice(this.pilha.length - 2 * n) as Valor[];
+          const campos = new Map<string, Valor>();
+          for (let i = 0; i < itens.length; i += 2) campos.set(itens[i] as string, itens[i + 1]);
+          this.pilha.push({ tipo: 'objeto', campos });
+          break;
+        }
+        case 'CAMPO': this.pilha.push(this.campo(this.tirar(), ins.a as string)); break;
+        case 'DEFINIR_CAMPO': {
+          const v = this.tirar(), o = this.tirar();
+          if (!ehObjeto(o) || o.tipo !== 'objeto') this.erro(`não dá para criar o campo "${ins.a}" em um valor do tipo ${tipoDe(o)}`);
+          o.campos.set(ins.a as string, v);
+          break;
+        }
+        case 'INDICE': { const i = this.tirar(), alvo = this.tirar(); this.pilha.push(this.indice(alvo, i)); break; }
+        case 'DEFINIR_INDICE': {
+          const v = this.tirar(), i = this.tirar(), alvo = this.tirar();
+          if (ehObjeto(alvo) && alvo.tipo === 'lista') alvo.itens[this.posicao(alvo, i)] = v;
+          else if (ehObjeto(alvo) && alvo.tipo === 'objeto' && typeof i === 'string') alvo.campos.set(i, v);
+          else this.erro(`não dá para alterar uma posição de um valor do tipo ${tipoDe(alvo)}`);
+          break;
+        }
+        case 'FUNCAO': this.pilha.push({ tipo: 'funcao', proto: q.proto.protos[ins.a as number], ambiente: q.amb }); break;
+        case 'CHAMAR': {
+          const n = ins.a as number, args = this.pilha.splice(this.pilha.length - n) as Valor[];
+          this.chamar(this.tirar(), args);
+          break;
+        }
+        case 'METODO': {
+          const n = ins.b as number, args = this.pilha.splice(this.pilha.length - n) as Valor[];
+          this.pilha.push(this.metodo(this.tirar(), ins.a as string, args));
+          break;
+        }
+        case 'RETORNAR': {
+          retorno = this.tirar();
+          const fim = this.quadros.pop()!;
+          this.pilha.length = fim.base;
+          // Um ciclo aberto dentro da função termina junto com ela.
+          while (this.ciclos.length && this.ciclos[this.ciclos.length - 1].quadro >= this.quadros.length) this.ciclos.pop();
+          if (this.quadros.length >= ate) this.pilha.push(retorno);
+          break;
+        }
+        case 'ITERADOR': {
+          const v = this.tirar();
+          if (ehQuantico(v)) this.erro('não dá para percorrer um valor quântico sem observá-lo antes');
+          let itens: Valor[];
+          if (ehObjeto(v) && v.tipo === 'lista') itens = [...v.itens];
+          else if (typeof v === 'string') itens = [...v];
+          else if (ehObjeto(v) && v.tipo === 'objeto') itens = [...v.campos.keys()];
+          else this.erro(`não dá para percorrer um valor do tipo ${tipoDe(v)}`);
+          this.pilha.push({ tipo: 'iterador', itens, i: 0 });
+          break;
+        }
+        case 'PROXIMO': {
+          const it = this.pilha[this.pilha.length - 1] as Iterador;
+          if (it.i >= it.itens.length) { this.pilha.pop(); q.ip = ins.a as number; }
+          else { const nome = ins.b as string; (q.amb.procurar(nome) ?? q.amb).vars.set(nome, it.itens[it.i++]); }
+          break;
+        }
+        case 'NO_INTERVALO': {
+          const [fim, passo] = (ins.b as string).split('|');
+          const i = this.carregar(ins.a as string, q.amb), f = this.carregar(fim, q.amb), p = this.carregar(passo, q.amb);
+          if (typeof i !== 'number' || typeof f !== 'number' || typeof p !== 'number') this.erro('o "para ... de ... ate" precisa de números');
+          if (p === 0) this.erro('o passo do "para" não pode ser zero');
+          this.pilha.push(p > 0 ? i <= f : i >= f);
+          break;
+        }
+        case 'QUANTICO': {
+          const v = this.tirar();
+          if (ehQuantico(v)) { this.pilha.push(v); break; }
+          if (!ehObjeto(v) || v.tipo !== 'lista' || v.itens.length === 0) this.erro('"quantico" precisa de uma lista com as possibilidades, como quantico [1, 2, 3]');
+          this.pilha.push(this.superpor(v.itens));
+          break;
+        }
+        case 'OBSERVAR': {
+          const v = this.tirar();
+          this.pilha.push(ehQuantico(v) ? v.opcoes[Math.floor(this.sortear() * v.opcoes.length)] : v);
+          break;
+        }
+        // ---------- loop temporal ----------
+        case 'CICLO_ENTRAR':
+          this.ciclos.push({ quadro: this.quadros.length - 1, fimVolta: ins.a as number, saida: ins.b as number, numero: 0, altura: this.pilha.length, fora: q.amb, passos: 0, linha: ins.linha });
+          break;
+        case 'CICLO_VOLTA': {
+          const c = this.cicloAtual();
+          if (++c.numero > this.op.maxCiclos) this.erro(`o ciclo passou de ${this.op.maxCiclos} voltas; ele precisa de um "ate" ou de um "escapar"`);
+          c.passos = 0;
+          q.amb = new Ambiente(c.fora); // tudo o que for criado nesta volta some no fim dela
+          this.eventos.push({ passo: this.passos.length, ciclo: c.numero, linha: ins.linha });
+          break;
+        }
+        case 'CICLO_FIM_VOLTA': this.fecharVolta(this.cicloAtual(), 'normal'); break;
+        case 'CICLO_SAIR': this.ciclos.pop(); break;
+        case 'SUPERNOVA': this.supernova('supernova'); break;
+        case 'ESCAPAR': {
+          const c = this.desenrolarAte(this.cicloAtual());
+          this.fecharVolta(c, 'escapar');
+          this.quadros[c.quadro].ip = c.saida;
+          break;
+        }
+        default: this.erro(`instrução desconhecida ${ins.op}`);
+      }
+    }
+    return retorno;
+  }
+
+  // ---------- auxiliares da pilha ----------
+  private tirar(): Valor { return this.pilha.pop() as Valor; }
+  private topo(): Valor { return this.pilha[this.pilha.length - 1] as Valor; }
+
+  private carregar(nome: string, amb: Ambiente): Valor {
+    const a = amb.procurar(nome);
+    if (a) return a.vars.get(nome)!;
+    const n = this.nativas.get(nome);
+    if (n) return n;
+    this.erro(`a variável "${nome}" não existe aqui`);
+  }
+
+  private decidir(v: Valor): boolean {
+    if (ehQuantico(v)) this.erro('um valor quântico não pode decidir um caminho sem ser observado antes (use "observar")');
+    return verdadeiro(v);
+  }
+
+  private aoMudarDeLinha(linha: number) {
+    if (++this.contador > this.op.maxPassos) this.erro(`o programa passou de ${this.op.maxPassos.toLocaleString('pt-BR')} passos; talvez haja um laço infinito`);
+    const c = this.ciclos[this.ciclos.length - 1];
+    if (c && ++c.passos > this.op.passosPorCiclo) {
+      // O sol explode sozinho: a volta acaba e o próximo ciclo começa.
+      this.saida.push(`☀ O sol explodiu no ciclo ${c.numero}: a volta passou de ${this.op.passosPorCiclo.toLocaleString('pt-BR')} passos.`);
+      this.supernova('sol');
+      return;
+    }
+    if (!this.op.gravar) return;
+    if (this.passos.length >= this.op.maxGravacoes) { this.truncado = true; return; }
+    const q = this.quadros[this.quadros.length - 1];
+    this.passos.push({ n: this.contador, linha, ciclo: c?.numero ?? 0, funcao: q.proto.nome, vars: this.fotografar(q.amb), saida: this.saida.length });
+  }
+
+  /** Variáveis visíveis neste ponto, já em texto, para o depurador. */
+  private fotografar(amb: Ambiente): Record<string, string> {
+    const r: Record<string, string> = {};
+    for (let a: Ambiente | null = amb; a; a = a.pai)
+      for (const [k, v] of a.vars) {
+        if (k.startsWith('$') || k in r) continue;
+        if (ehObjeto(v) && (v.tipo === 'funcao' || v.tipo === 'nativa')) continue;
+        const t = formatar(v, true);
+        r[k] = (a.lembrados.has(k) ? '★ ' : '') + (t.length > 80 ? t.slice(0, 77) + '…' : t);
+      }
+    return r;
+  }
+
+  // ---------- ciclos ----------
+  private cicloAtual(): RegistroCiclo { return this.ciclos[this.ciclos.length - 1]; }
+
+  /** Onde `lembrar` guarda: fora da volta do ciclo atual, se o ciclo estiver neste mesmo quadro. */
+  private memoria(q: Quadro): Ambiente {
+    const c = this.ciclos[this.ciclos.length - 1];
+    return c && c.quadro === this.quadros.length - 1 ? c.fora : q.amb;
+  }
+
+  /** Volta ao quadro e à altura da pilha do ciclo, desfazendo chamadas e ciclos internos. */
+  private desenrolarAte(c: RegistroCiclo): RegistroCiclo {
+    this.ciclos.length = this.ciclos.indexOf(c) + 1;
+    this.quadros.length = c.quadro + 1;
+    this.pilha.length = c.altura;
+    return c;
+  }
+
+  private supernova(motivo: 'supernova' | 'sol') {
+    const c = this.desenrolarAte(this.cicloAtual());
+    this.fecharVolta(c, motivo);
+    // Pula direto para o teste do "ate", logo depois do CICLO_FIM_VOLTA.
+    this.quadros[c.quadro].ip = c.fimVolta + 1;
+  }
+
+  private fecharVolta(c: RegistroCiclo, fim: EntradaDiario['fim']) {
+    this.quadros[c.quadro].amb = c.fora;
+    this.pilha.length = c.altura;
+    const valores: Record<string, string> = {};
+    for (const nome of c.fora.lembrados) valores[nome] = formatar(c.fora.vars.get(nome)!, true);
+    this.diario.push({ ciclo: c.numero, fim, valores, linha: this.linha });
+  }
+
+  // ---------- operações ----------
+  private superpor(opcoes: Valor[]): Valor {
+    const unicas: Valor[] = [];
+    for (const o of opcoes) for (const x of ehQuantico(o) ? o.opcoes : [o]) if (!unicas.some((u) => iguais(u, x))) unicas.push(x);
+    return unicas.length === 1 ? unicas[0] : ({ tipo: 'quantico', opcoes: unicas } as Quantico);
+  }
+
+  /** Aplica `f` a todas as combinações quando algum argumento está em superposição. */
+  private mapearQuantico(args: Valor[], f: (vs: Valor[]) => Valor): Valor {
+    if (!args.some(ehQuantico)) return f(args);
+    let combos: Valor[][] = [[]];
+    for (const a of args) {
+      const ops = ehQuantico(a) ? a.opcoes : [a];
+      combos = combos.flatMap((c) => ops.map((o) => [...c, o]));
+      if (combos.length > 4096) this.erro('superposição grande demais: observe algum valor antes de continuar');
+    }
+    return this.superpor(combos.map(f));
+  }
+
+  private binario(op: string, e: Valor, d: Valor): Valor {
+    return this.mapearQuantico([e, d], ([a, b]) => {
+      switch (op) {
+        case '==': return iguais(a, b);
+        case '!=': return !iguais(a, b);
+        case '+':
+          if (typeof a === 'number' && typeof b === 'number') return a + b;
+          if (typeof a === 'string' || typeof b === 'string') return formatar(a) + formatar(b);
+          if (ehObjeto(a) && a.tipo === 'lista' && ehObjeto(b) && b.tipo === 'lista') return lista([...a.itens, ...b.itens]);
+          break;
+        case '-': case '*': case '/': case '%': case '<': case '>': case '<=': case '>=':
+          if (typeof a === 'number' && typeof b === 'number') {
+            if ((op === '/' || op === '%') && b === 0) this.erro('divisão por zero');
+            return { '-': a - b, '*': a * b, '/': a / b, '%': ((a % b) + b) % b, '<': a < b, '>': a > b, '<=': a <= b, '>=': a >= b }[op];
+          }
+          if (typeof a === 'string' && typeof b === 'string' && ['<', '>', '<=', '>='].includes(op))
+            return { '<': a < b, '>': a > b, '<=': a <= b, '>=': a >= b }[op as '<'];
+          if (op === '*' && typeof a === 'string' && typeof b === 'number') return a.repeat(Math.max(0, b));
+          break;
+      }
+      this.erro(`não dá para usar "${op}" com ${tipoDe(a)} e ${tipoDe(b)}`);
+    });
+  }
+
+  private posicao(l: Lista, i: Valor): number {
+    if (typeof i !== 'number' || !Number.isInteger(i)) this.erro(`a posição de uma lista precisa ser um número inteiro, não ${tipoDe(i)}`);
+    const p = i < 0 ? l.itens.length + i : i;
+    if (p < 0 || p >= l.itens.length) this.erro(`a posição ${i} não existe numa lista com ${l.itens.length} ${l.itens.length === 1 ? 'item' : 'itens'}`);
+    return p;
+  }
+
+  private indice(alvo: Valor, i: Valor): Valor {
+    return this.mapearQuantico([alvo, i], ([a, idx]) => {
+      if (ehObjeto(a) && a.tipo === 'lista') return a.itens[this.posicao(a, idx)];
+      if (typeof a === 'string') { const l = lista([...a]); return l.itens[this.posicao(l, idx)]; }
+      if (ehObjeto(a) && a.tipo === 'objeto' && typeof idx === 'string') return a.campos.get(idx) ?? null;
+      this.erro(`não dá para pegar uma posição de um valor do tipo ${tipoDe(a)}`);
+    });
+  }
+
+  private campo(alvo: Valor, nome: string): Valor {
+    return this.mapearQuantico([alvo], ([a]) => {
+      if (ehObjeto(a) && a.tipo === 'objeto') {
+        if (!a.campos.has(nome)) this.erro(`o objeto não tem o campo "${nome}"`);
+        return a.campos.get(nome)!;
+      }
+      if (nome === 'tamanho' && ((ehObjeto(a) && a.tipo === 'lista') || typeof a === 'string')) return typeof a === 'string' ? [...a].length : (a as Lista).itens.length;
+      this.erro(`um valor do tipo ${tipoDe(a)} não tem o campo "${nome}"`);
+    });
+  }
+
+  // ---------- chamadas ----------
+  private chamar(f: Valor, args: Valor[]) {
+    if (ehObjeto(f) && f.tipo === 'nativa') { this.pilha.push(f.fn(args, this.linha)); return; }
+    if (!ehObjeto(f) || f.tipo !== 'funcao') this.erro(`${ehQuantico(f) ? 'um valor quântico' : `um valor do tipo ${tipoDe(f)}`} não pode ser chamado como função`);
+    const fn = f as Funcao;
+    if (args.length !== fn.proto.params.length)
+      this.erro(`a função ${fn.proto.nome} espera ${fn.proto.params.length} ${fn.proto.params.length === 1 ? 'argumento' : 'argumentos'}, mas recebeu ${args.length}`);
+    if (this.quadros.length > 400) this.erro('a pilha de chamadas estourou (recursão sem fim?)');
+    const amb = new Ambiente(fn.ambiente);
+    fn.proto.params.forEach((p, i) => amb.vars.set(p, args[i]));
+    this.quadros.push({ proto: fn.proto, ip: 0, amb, base: this.pilha.length });
+  }
+
+  /** Chama uma função da linguagem a partir de uma nativa (mapear, filtrar, ordenar...). */
+  private chamarAgora(f: Valor, args: Valor[]): Valor {
+    if (ehObjeto(f) && f.tipo === 'nativa') return f.fn(args, this.linha);
+    const profundidade = this.quadros.length;
+    this.chamar(f, args);
+    return this.rodar(profundidade + 1);
+  }
+
+  private metodo(dono: Valor, nome: string, args: Valor[]): Valor {
+    if (ehQuantico(dono)) this.erro(`observe o valor quântico antes de chamar ".${nome}()"`);
+    const aridade = (n: number) => { if (args.length !== n) this.erro(`".${nome}()" espera ${n} ${n === 1 ? 'argumento' : 'argumentos'}, mas recebeu ${args.length}`); };
+    if (ehObjeto(dono) && dono.tipo === 'objeto') {
+      if (!dono.campos.has(nome)) this.erro(`o objeto não tem o campo "${nome}"`);
+      return this.chamarAgora(dono.campos.get(nome)!, args);
+    }
+    if (ehObjeto(dono) && dono.tipo === 'lista') {
+      const l = dono;
+      switch (nome) {
+        case 'adicionar': aridade(1); l.itens.push(args[0]); return l;
+        case 'remover': aridade(1); return l.itens.splice(this.posicao(l, args[0]), 1)[0];
+        case 'contem': aridade(1); return l.itens.some((x) => iguais(x, args[0]));
+        case 'posicao': aridade(1); return l.itens.findIndex((x) => iguais(x, args[0]));
+        case 'tamanho': aridade(0); return l.itens.length;
+        case 'juntar': return l.itens.map((x) => formatar(x)).join(args.length ? formatar(args[0]) : ', ');
+        case 'inverter': aridade(0); return lista([...l.itens].reverse());
+        case 'ordenar':
+          return lista([...l.itens].sort((a, b) => {
+            if (args.length) return Number(this.chamarAgora(args[0], [a, b]));
+            if (typeof a === 'number' && typeof b === 'number') return a - b;
+            return formatar(a).localeCompare(formatar(b), 'pt-BR');
+          }));
+        case 'mapear': aridade(1); return lista(l.itens.map((x) => this.chamarAgora(args[0], [x])));
+        case 'filtrar': aridade(1); return lista(l.itens.filter((x) => this.decidir(this.chamarAgora(args[0], [x]))));
+        case 'reduzir': aridade(2); return l.itens.reduce<Valor>((acc, x) => this.chamarAgora(args[0], [acc, x]), args[1]);
+      }
+    }
+    if (typeof dono === 'string') {
+      switch (nome) {
+        case 'maiusculas': return dono.toLocaleUpperCase('pt-BR');
+        case 'minusculas': return dono.toLocaleLowerCase('pt-BR');
+        case 'aparar': return dono.trim();
+        case 'tamanho': return [...dono].length;
+        case 'contem': aridade(1); return dono.includes(formatar(args[0]));
+        case 'dividir': return lista(dono.split(args.length ? formatar(args[0]) : ' '));
+        case 'trocar': aridade(2); return dono.split(formatar(args[0])).join(formatar(args[1]));
+      }
+    }
+    this.erro(`um valor do tipo ${tipoDe(dono)} não tem o método ".${nome}()"`);
+  }
+
+  // ---------- funções prontas ----------
+  private registrarNativas() {
+    const def = (nome: string, fn: (args: Valor[]) => Valor) => this.nativas.set(nome, { tipo: 'nativa', nome, fn });
+    const num = (v: Valor, f: string) => { if (typeof v !== 'number') this.erro(`${f}() espera um número, não ${tipoDe(v)}`); return v; };
+    const nums = (args: Valor[], f: string) => {
+      const vs = args.length === 1 && ehObjeto(args[0]) && args[0].tipo === 'lista' ? args[0].itens : args;
+      if (!vs.length) this.erro(`${f}() precisa de pelo menos um número`);
+      return vs.map((v) => num(v, f));
+    };
+    def('mostrar', (args) => { this.saida.push(args.map((a) => formatar(a)).join(' ')); return null; });
+    def('tamanho', ([v]) => {
+      if (typeof v === 'string') return [...v].length;
+      if (ehObjeto(v) && v.tipo === 'lista') return v.itens.length;
+      if (ehObjeto(v) && v.tipo === 'objeto') return v.campos.size;
+      if (ehQuantico(v)) return v.opcoes.length;
+      this.erro(`tamanho() não funciona com ${tipoDe(v)}`);
+    });
+    def('texto', ([v]) => formatar(v));
+    def('numero', ([v]) => {
+      const n = typeof v === 'number' ? v : Number(String(formatar(v)).replace(',', '.'));
+      if (Number.isNaN(n)) this.erro(`não dá para converter ${formatar(v, true)} em número`);
+      return n;
+    });
+    def('tipo', ([v]) => tipoDe(v));
+    def('intervalo', (args) => {
+      const [a, b] = args.length === 1 ? [0, num(args[0], 'intervalo')] : [num(args[0], 'intervalo'), num(args[1], 'intervalo')];
+      if (b - a > 1_000_000) this.erro('intervalo grande demais');
+      return lista(Array.from({ length: Math.max(0, Math.ceil(b - a)) }, (_, i) => a + i));
+    });
+    def('possibilidades', ([v]) => lista(ehQuantico(v) ? [...v.opcoes] : [v]));
+    def('eh_quantico', ([v]) => ehQuantico(v));
+    def('arredondar', ([v, casas]) => { const f = 10 ** (casas == null ? 0 : num(casas, 'arredondar')); return Math.round(num(v, 'arredondar') * f) / f; });
+    def('raiz', ([v]) => { const n = num(v, 'raiz'); if (n < 0) this.erro('raiz() de número negativo'); return Math.sqrt(n); });
+    def('absoluto', ([v]) => Math.abs(num(v, 'absoluto')));
+    def('minimo', (args) => Math.min(...nums(args, 'minimo')));
+    def('maximo', (args) => Math.max(...nums(args, 'maximo')));
+    def('piso', ([v]) => Math.floor(num(v, 'piso')));
+    def('chaves', ([v]) => { if (!ehObjeto(v) || v.tipo !== 'objeto') this.erro('chaves() espera um objeto'); return lista([...v.campos.keys()]); });
+    def('aleatorio', ([a, b]) => { const x = num(a, 'aleatorio'), y = num(b, 'aleatorio'); return x + Math.floor(this.sortear() * (y - x + 1)); });
+    def('ciclo_atual', () => this.ciclos[this.ciclos.length - 1]?.numero ?? 0);
+    def('formatar_numero', ([v, casas]) => formatarNumero(Number(num(v, 'formatar_numero').toFixed(casas == null ? 2 : num(casas, 'formatar_numero')))));
+  }
+}
