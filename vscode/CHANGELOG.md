@@ -1,4 +1,9 @@
 # Mudanças
 
+## 1.0.0
+- Diagnósticos sugerem o nome certo quando um nome parece digitado errado.
+- Autocompletar e dicas para as novas funções da biblioteca padrão.
+- Requer o VS Code 1.91 ou mais novo.
+
 ## 0.1.0
 - Primeira versão: cores, diagnósticos, autocompletar, dicas, definição, formatação e comando para rodar.

@@ -2,7 +2,7 @@
   "name": "espiral-linguagem",
   "displayName": "Espiral",
   "description": "Suporte à linguagem Espiral: cores, erros enquanto você digita, autocompletar, ir para a definição, dicas e formatação.",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "publisher": "anac-borba",
   "license": "MIT",
   "icon": "icone.png",
