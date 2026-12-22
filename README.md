@@ -1,5 +1,7 @@
 # Espiral
 
+*Read in English: [README.en.md](README.en.md)*
+
 Linguagem de programação em português inspirada em **Outer Wilds**. Programas podem rodar dentro de um **loop temporal**, em que tudo se perde no fim de cada volta, menos o que você decide lembrar. Valores podem ficar em **superposição quântica** até alguém observá-los. E todo programa também é desenhado como uma **espiral** que se ramifica, como as conversas escritas que o jogo espalha pelo sistema solar.
 
 **[Abrir o playground](https://anac-borba.github.io/Espiral/)**

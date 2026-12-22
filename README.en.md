@@ -1,0 +1,92 @@
+# Espiral
+
+*Leia em português: [README.md](README.md)*
+
+A programming language in Portuguese inspired by **Outer Wilds**. Programs can run inside a **time loop**, where everything is lost at the end of each lap except what you choose to remember. Values can stay in **quantum superposition** until someone observes them. And every program is also drawn as a branching **spiral**, like the written conversations the game scatters across its solar system.
+
+**[Open the playground](https://anac-borba.github.io/Espiral/)** (interface in Portuguese)
+
+![Espiral playground](docs/tela.png)
+
+```
+lembrar descobertas = []          # remember discoveries
+lembrar proximo = 0               # remember next
+
+ciclo ate tamanho(descobertas) == 3
+  planeta = sistema[proximo]
+  proximo += 1
+  se nao planeta.agua
+    supernova                     # the lap ends here; what was remembered lives on
+  fim
+  descobertas.adicionar(planeta.nome)
+fim
+```
+
+## The language
+
+### Time loop
+
+`ciclo` (cycle) repeats a block as a loop in time. Each lap starts in a fresh scope: variables created inside it vanish when it ends. Only what was stored with `lembrar` (remember) survives, like the ship's log.
+
+| Keyword | What it does |
+| --- | --- |
+| `ciclo ate cond` | Repeats until `cond` is true at the end of a lap |
+| `lembrar x = value` | Keeps `x` outside the lap. On later laps the line is ignored and the old value stays |
+| `supernova` | Ends the lap immediately, from any depth (loops, `se`) |
+| `escapar` | Leaves the time loop |
+
+If a lap goes past 220,000 steps, **the sun explodes on its own**: the lap ends and the next one begins. This protects the page from infinite loops without bringing the program down.
+
+### Quantum values
+
+```
+lua = quantico ["Gigante Verde", "Mar Profundo", "Polo Sul"]
+mostrar(lua)                       # ⟨"Gigante Verde" | "Mar Profundo" | "Polo Sul"⟩
+distancia = quantico [1, 2, 3] * 1000
+mostrar(distancia)                 # ⟨1000 | 2000 | 3000⟩
+onde = observar lua                # picks one possibility, for good
+```
+
+Operations on quantum values happen across all combinations at once. `observar` (observe) collapses the superposition, and if the target is a variable, the variable changes too. A quantum value **cannot decide a path** (`se`, `enquanto`, `para`) without being observed first: the program reports an error. Random picks use a seed, so the same seed reproduces exactly the same run.
+
+### Everything else
+
+Blocks end in `fim`, as in Lua, and keywords are in Portuguese, with or without accents (`senão` or `senao`).
+
+- Types: numbers, strings with interpolation (`"Olá, {nome}!"`), booleans, `nulo` (null), lists, objects and functions.
+- Control flow: `se` / `senao se` / `senao` (if / else if / else), `enquanto` (while), `para x em lista` (for each), `para i de 1 ate 10 passo 2` (for with a step), `parar` (break), `continuar` (continue).
+- Functions: `func nome(a, b) ... fim`, plus anonymous ones, including the short form `func(x) => x * 2`. They are first-class values and have closures.
+- Library: `mostrar`, `tamanho`, `intervalo`, `possibilidades`, `ciclo_atual` and others. Lists have `mapear`, `filtrar`, `reduzir`, `ordenar` and more; strings have `maiusculas`, `dividir`, `trocar` and more.
+- Error messages in Portuguese that point to the right line: `Erro na linha 4: a variável "planetas" não existe aqui` (line 4: the variable "planetas" does not exist here).
+
+## How it works inside
+
+Everything is written from scratch, with no parsing or interpreter libraries.
+
+```
+code → lexer → parser → syntax tree → compiler → bytecode → virtual machine
+                            └→ spiral drawing
+```
+
+- **Lexer** ([`src/lexico.ts`](src/lexico.ts)): turns text into tokens. Line breaks end statements, except inside parentheses, brackets and braces. Strings with nested interpolation are recognized by counting braces.
+- **Parser** ([`src/parser.ts`](src/parser.ts)): recursive descent, with operator precedence in levels and messages that say what was expected and what was found.
+- **Compiler** ([`src/compilador.ts`](src/compilador.ts)): generates bytecode for a stack machine, with patched jumps for `se`, loops, `parar` and `continuar`, and static checks (`supernova` outside a cycle, `retornar` outside a function). The bytecode of any program can be seen in the playground's "Bytecode" tab.
+- **Virtual machine** ([`src/vm.ts`](src/vm.ts)): a value stack, call frames with linked environments (closures) and a record of cycles. `supernova` unwinds frames and the stack back to the cycle's lap, even from inside a `para`. Native functions such as `mapear` call the language's own functions reentrantly.
+- **Time-travel debugger**: at every instruction the VM records the line, the cycle and the visible variables. In the playground, the timeline lets you step back and forth, jump to the start of a lap and see the output at that moment.
+- **Spiral** ([`src/espiral.ts`](src/espiral.ts)): each statement becomes a point on an Archimedean spiral, and each block opens a smaller spiral turning the other way. Hovering over a point shows its line of code, like a translator; clicking leads to the timeline.
+
+## Run
+
+```bash
+npm install
+npm test                                   # 23 tests (Node 22)
+npm run espiral -- exemplos/sistema-solar.esp
+npm run espiral -- exemplos/lua-quantica.esp --bytecode
+npm run build && python3 -m http.server -d web 8000   # playground at http://localhost:8000
+```
+
+Examples in [`exemplos/`](exemplos): solar system (time loop), quantum moon (superposition), translator (functions and strings) and Fibonacci (recursion with memory).
+
+## License
+
+MIT. Fan project: inspired by Outer Wilds, without using the game's art, text or trademarks.
