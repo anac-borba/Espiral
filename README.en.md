@@ -59,6 +59,10 @@ Blocks end in `fim`, as in Lua, and keywords are in Portuguese, with or without 
 - Library: `mostrar`, `tamanho`, `intervalo`, `possibilidades`, `ciclo_atual` and others. Lists have `mapear`, `filtrar`, `reduzir`, `ordenar` and more; strings have `maiusculas`, `dividir`, `trocar` and more.
 - Error messages in Portuguese that point to the right line: `Erro na linha 4: a variável "planetas" não existe aqui` (line 4: the variable "planetas" does not exist here).
 
+### Standard library and errors
+
+The standard library covers numbers (`soma`, `media`, `potencia`, `teto`...), lists (`mapear`, `filtrar`, `encontrar`, `unicos`, `fatiar`...), text (`dividir`, `trocar`, `comeca_com`, `repetir`...) and objects (`chaves`, `valores`, `tem_campo`). Errors are in Portuguese, point to the right line and suggest the closest name when one looks mistyped: `Erro na linha 4: a variável "planta" não existe aqui. Você quis dizer "planeta"?` (“did you mean "planeta"?”).
+
 ## How it works inside
 
 Everything is written from scratch, with no parsing or interpreter libraries.

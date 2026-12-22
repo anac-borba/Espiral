@@ -190,3 +190,32 @@ test('sinais: esperar algo que ninguém vai emitir é detectado', () => {
 test('sinais: mensagens emitidas antes ficam guardadas na frequência', () => {
   assert.deepEqual(rodar('emitir 7, "um"\nemitir 7, "dois"\nmostrar(sintonizar 7, sintonizar 7)'), ['um dois']);
 });
+
+test('biblioteca padrão: listas, textos e números', () => {
+  const r = executar(`
+l = [3, 1, 3, 2]
+mostrar(l.primeiro(), l.ultimo(), l.unicos(), l.contar(3), l.fatiar(1, 3), l.fatiar(-2))
+mostrar(l.algum(func(x) => x > 2), l.todos(func(x) => x > 2), l.encontrar(func(x) => x < 3))
+t = "espiral"
+mostrar(t.comeca_com("esp"), t.termina_com("al"), "ab".repetir(3), t.fatiar(0, 3), t.posicao("ral"), t.posicao("x"))
+mostrar(soma(l), media([2, 4]), potencia(2, 10), teto(1.2))
+o = {nome: "Gabbro", ciclo: 3}
+mostrar(valores(o), tem_campo(o, "nome"), tem_campo(o, "idade"))
+`);
+  assert.equal(r.erro, null);
+  assert.deepEqual(r.saida, [
+    '3 2 [3, 1, 2] 2 [1, 3] [3, 2]',
+    'verdadeiro falso 1',
+    'verdadeiro verdadeiro ababab esp 4 -1',
+    '9 3 1024 2',
+    '["Gabbro", 3] verdadeiro falso',
+  ]);
+});
+
+test('erros sugerem o nome certo quando há um parecido', () => {
+  assert.match(executar('mostar("oi")').erro!.message, /Você quis dizer "mostrar"\?/);
+  assert.match(executar('planeta = 1\nmostrar(planta)').erro!.message, /Você quis dizer "planeta"\?/);
+  assert.match(executar('o = {nome: "x"}\nmostrar(o.nmoe)').erro!.message, /Você quis dizer "nome"\?/);
+  assert.match(executar('mostrar([1].ordnar())').erro!.message, /Você quis dizer "ordenar"\?/);
+  assert.doesNotMatch(executar('mostrar(xyz)').erro!.message, /quis dizer/);
+});

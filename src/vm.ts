@@ -1,3 +1,7 @@
+import { talvez } from './sugestao.ts';
+
+const METODOS_LISTA = ['adicionar', 'remover', 'contem', 'posicao', 'tamanho', 'juntar', 'inverter', 'ordenar', 'mapear', 'filtrar', 'reduzir', 'primeiro', 'ultimo', 'fatiar', 'unicos', 'algum', 'todos', 'encontrar', 'contar'];
+const METODOS_TEXTO = ['maiusculas', 'minusculas', 'aparar', 'tamanho', 'contem', 'dividir', 'trocar', 'comeca_com', 'termina_com', 'repetir', 'fatiar', 'posicao'];
 import type { Op, Proto } from './compilador.ts';
 import { ErroEspiral } from './erros.ts';
 import {
@@ -303,7 +307,9 @@ export class VM {
     if (a) return a.vars.get(nome)!;
     const n = this.nativas.get(nome);
     if (n) return n;
-    this.erro(`a variável "${nome}" não existe aqui`);
+    const visiveis: string[] = [...this.nativas.keys()];
+    for (let a: Ambiente | null = amb; a; a = a.pai) visiveis.push(...a.vars.keys());
+    this.erro(`a variável "${nome}" não existe aqui${talvez(nome, visiveis)}`);
   }
 
   private frequencia(v: Valor): string {
@@ -438,7 +444,7 @@ export class VM {
   private campo(alvo: Valor, nome: string): Valor {
     return this.mapearQuantico([alvo], ([a]) => {
       if (ehObjeto(a) && a.tipo === 'objeto') {
-        if (!a.campos.has(nome)) this.erro(`o objeto não tem o campo "${nome}"`);
+        if (!a.campos.has(nome)) this.erro(`o objeto não tem o campo "${nome}"${talvez(nome, a.campos.keys())}`);
         return a.campos.get(nome)!;
       }
       if (nome === 'tamanho' && ((ehObjeto(a) && a.tipo === 'lista') || typeof a === 'string')) return typeof a === 'string' ? [...a].length : (a as Lista).itens.length;
@@ -472,7 +478,7 @@ export class VM {
     if (ehQuantico(dono)) this.erro(`observe o valor quântico antes de chamar ".${nome}()"`);
     const aridade = (n: number) => { if (args.length !== n) this.erro(`".${nome}()" espera ${n} ${n === 1 ? 'argumento' : 'argumentos'}, mas recebeu ${args.length}`); };
     if (ehObjeto(dono) && dono.tipo === 'objeto') {
-      if (!dono.campos.has(nome)) this.erro(`o objeto não tem o campo "${nome}"`);
+      if (!dono.campos.has(nome)) this.erro(`o objeto não tem o campo "${nome}"${talvez(nome, dono.campos.keys())}`);
       return this.chamarAgora(dono.campos.get(nome)!, args);
     }
     if (ehObjeto(dono) && dono.tipo === 'lista') {
@@ -494,7 +500,16 @@ export class VM {
         case 'mapear': aridade(1); return lista(l.itens.map((x) => this.chamarAgora(args[0], [x])));
         case 'filtrar': aridade(1); return lista(l.itens.filter((x) => this.decidir(this.chamarAgora(args[0], [x]))));
         case 'reduzir': aridade(2); return l.itens.reduce<Valor>((acc, x) => this.chamarAgora(args[0], [acc, x]), args[1]);
+        case 'primeiro': aridade(0); if (!l.itens.length) this.erro('a lista está vazia'); return l.itens[0];
+        case 'ultimo': aridade(0); if (!l.itens.length) this.erro('a lista está vazia'); return l.itens[l.itens.length - 1];
+        case 'fatiar': return lista(l.itens.slice(...this.intervaloFatia(args, l.itens.length)));
+        case 'unicos': aridade(0); return lista(l.itens.filter((x, i) => l.itens.findIndex((y) => iguais(x, y)) === i));
+        case 'algum': aridade(1); return l.itens.some((x) => this.decidir(this.chamarAgora(args[0], [x])));
+        case 'todos': aridade(1); return l.itens.every((x) => this.decidir(this.chamarAgora(args[0], [x])));
+        case 'encontrar': aridade(1); return l.itens.find((x) => this.decidir(this.chamarAgora(args[0], [x]))) ?? null;
+        case 'contar': aridade(1); return l.itens.filter((x) => iguais(x, args[0])).length;
       }
+      this.erro(`uma lista não tem o método ".${nome}()"${talvez(nome, METODOS_LISTA)}`);
     }
     if (typeof dono === 'string') {
       switch (nome) {
@@ -505,9 +520,28 @@ export class VM {
         case 'contem': aridade(1); return dono.includes(formatar(args[0]));
         case 'dividir': return lista(dono.split(args.length ? formatar(args[0]) : ' '));
         case 'trocar': aridade(2); return dono.split(formatar(args[0])).join(formatar(args[1]));
+        case 'comeca_com': aridade(1); return dono.startsWith(formatar(args[0]));
+        case 'termina_com': aridade(1); return dono.endsWith(formatar(args[0]));
+        case 'repetir': {
+          aridade(1);
+          const n = args[0];
+          if (typeof n !== 'number' || n < 0 || !Number.isInteger(n)) this.erro('".repetir()" espera um número inteiro maior ou igual a zero');
+          if (dono.length * n > 1_000_000) this.erro('texto grande demais');
+          return dono.repeat(n);
+        }
+        case 'fatiar': { const letras = [...dono]; return letras.slice(...this.intervaloFatia(args, letras.length)).join(''); }
+        case 'posicao': { aridade(1); const i = dono.indexOf(formatar(args[0])); return i < 0 ? -1 : [...dono.slice(0, i)].length; }
       }
+      this.erro(`um texto não tem o método ".${nome}()"${talvez(nome, METODOS_TEXTO)}`);
     }
     this.erro(`um valor do tipo ${tipoDe(dono)} não tem o método ".${nome}()"`);
+  }
+
+  /** Início e fim de ".fatiar(inicio, fim)", aceitando posições negativas a partir do fim. */
+  private intervaloFatia(args: Valor[], total: number): [number, number] {
+    if (args.length < 1 || args.length > 2) this.erro('".fatiar()" espera 1 ou 2 argumentos');
+    const pos = (v: Valor) => { if (typeof v !== 'number') this.erro('".fatiar()" espera números'); return v < 0 ? Math.max(0, total + v) : Math.min(v, total); };
+    return [pos(args[0]), args.length > 1 ? pos(args[1]) : total];
   }
 
   // ---------- funções prontas ----------
@@ -551,6 +585,12 @@ export class VM {
     def('chaves', ([v]) => { if (!ehObjeto(v) || v.tipo !== 'objeto') this.erro('chaves() espera um objeto'); return lista([...v.campos.keys()]); });
     def('aleatorio', ([a, b]) => { const x = num(a, 'aleatorio'), y = num(b, 'aleatorio'); return x + Math.floor(this.sortear() * (y - x + 1)); });
     def('ciclo_atual', () => this.ciclos[this.ciclos.length - 1]?.numero ?? 0);
+    def('potencia', ([b, e]) => num(b, 'potencia') ** num(e, 'potencia'));
+    def('teto', ([v]) => Math.ceil(num(v, 'teto')));
+    def('soma', (args) => nums(args, 'soma').reduce((a, b) => a + b, 0));
+    def('media', (args) => { const vs = nums(args, 'media'); return vs.reduce((a, b) => a + b, 0) / vs.length; });
+    def('valores', ([v]) => { if (!ehObjeto(v) || v.tipo !== 'objeto') this.erro('valores() espera um objeto'); return lista([...v.campos.values()]); });
+    def('tem_campo', ([v, nome]) => { if (!ehObjeto(v) || v.tipo !== 'objeto') this.erro('tem_campo() espera um objeto'); return v.campos.has(formatar(nome)); });
     def('formatar_numero', ([v, casas]) => formatarNumero(Number(num(v, 'formatar_numero').toFixed(casas == null ? 2 : num(casas, 'formatar_numero')))));
   }
 }

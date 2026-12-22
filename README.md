@@ -72,8 +72,12 @@ Sintaxe com blocos terminados em `fim`, como Lua, e palavras-chave em português
 - Tipos: números, textos com interpolação (`"Olá, {nome}!"`), lógicos, `nulo`, listas, objetos e funções.
 - Controle: `se` / `senao se` / `senao`, `enquanto`, `para x em lista`, `para i de 1 ate 10 passo 2`, `parar`, `continuar`.
 - Funções: `func nome(a, b) ... fim` e anônimas, inclusive na forma curta `func(x) => x * 2`. São valores de primeira classe e têm clausuras.
-- Biblioteca: `mostrar`, `tamanho`, `intervalo`, `possibilidades`, `ciclo_atual` e outras. Listas têm `mapear`, `filtrar`, `reduzir`, `ordenar` etc.; textos têm `maiusculas`, `dividir`, `trocar` etc.
-- Erros em português, com a linha certa: `Erro na linha 4: a variável "planetas" não existe aqui`.
+- Biblioteca padrão:
+  - números: `soma`, `media`, `minimo`, `maximo`, `potencia`, `raiz`, `arredondar`, `piso`, `teto`, `absoluto`, `aleatorio`;
+  - listas: `mapear`, `filtrar`, `reduzir`, `ordenar`, `encontrar`, `algum`, `todos`, `unicos`, `contar`, `fatiar`, `primeiro`, `ultimo` e outras;
+  - textos: `maiusculas`, `minusculas`, `dividir`, `trocar`, `comeca_com`, `termina_com`, `repetir`, `fatiar`, `posicao`;
+  - objetos: `chaves`, `valores`, `tem_campo`; e as do jogo: `possibilidades`, `eh_quantico`, `ciclo_atual`.
+- Erros em português, com a linha certa e uma sugestão quando o nome parece digitado errado: `Erro na linha 4: a variável "planta" não existe aqui. Você quis dizer "planeta"?`
 
 ## Como funciona por dentro
 

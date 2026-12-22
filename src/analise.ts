@@ -1,5 +1,6 @@
 // Análise estática: encontra erros antes de rodar e responde às perguntas do editor
 // (o que é isto? onde foi definido? o que posso escrever aqui?).
+import { talvez } from './sugestao.ts';
 import type { Expr, Instr, Programa } from './ast.ts';
 import { Compilador } from './compilador.ts';
 import { ErroEspiral } from './erros.ts';
@@ -64,6 +65,12 @@ export const NATIVAS: Record<string, { ret: Tipo; doc: string; params: string }>
   chaves: { ret: T.lista(T.texto), params: 'objeto', doc: 'Lista com os nomes dos campos de um objeto.' },
   aleatorio: { ret: T.numero, params: 'minimo, maximo', doc: 'Inteiro sorteado entre mínimo e máximo, incluindo os dois. Usa a semente da execução.' },
   ciclo_atual: { ret: T.numero, params: '', doc: 'Número da volta atual do ciclo mais interno (0 fora de ciclos).' },
+  potencia: { ret: T.numero, params: 'base, expoente', doc: 'A base elevada ao expoente.' },
+  teto: { ret: T.numero, params: 'numero', doc: 'Arredonda para cima.' },
+  soma: { ret: T.numero, params: '...numeros', doc: 'Soma dos números dos argumentos ou de uma lista.' },
+  media: { ret: T.numero, params: '...numeros', doc: 'Média dos números dos argumentos ou de uma lista.' },
+  valores: { ret: T.lista(T.nada), params: 'objeto', doc: 'Lista com os valores dos campos de um objeto.' },
+  tem_campo: { ret: T.logico, params: 'objeto, nome', doc: 'Verdadeiro se o objeto tem um campo com esse nome.' },
   formatar_numero: { ret: T.texto, params: 'numero, casas', doc: 'Número em texto com o número de casas decimais (2 por padrão).' },
 };
 const METODOS_LISTA: Record<string, [Tipo | 'item' | 'mesma', string]> = {
@@ -78,6 +85,14 @@ const METODOS_LISTA: Record<string, [Tipo | 'item' | 'mesma', string]> = {
   mapear: [T.lista(T.nada), 'Nova lista com a função aplicada a cada item.'],
   filtrar: ['mesma', 'Nova lista só com os itens em que a função devolve verdadeiro.'],
   reduzir: [T.nada, 'Combina os itens com a função, a partir de um valor inicial.'],
+  primeiro: ['item', 'O primeiro item da lista.'],
+  ultimo: ['item', 'O último item da lista.'],
+  fatiar: ['mesma', 'Nova lista com os itens de início até fim (sem incluir o fim). Aceita posições negativas.'],
+  unicos: ['mesma', 'Nova lista sem itens repetidos.'],
+  algum: [T.logico, 'Verdadeiro se a função devolve verdadeiro para algum item.'],
+  todos: [T.logico, 'Verdadeiro se a função devolve verdadeiro para todos os itens.'],
+  encontrar: ['item', 'O primeiro item em que a função devolve verdadeiro, ou nulo.'],
+  contar: [T.numero, 'Quantas vezes o valor aparece na lista.'],
 };
 const METODOS_TEXTO: Record<string, [Tipo, string]> = {
   maiusculas: [T.texto, 'O texto em letras maiúsculas.'],
@@ -87,6 +102,11 @@ const METODOS_TEXTO: Record<string, [Tipo, string]> = {
   contem: [T.logico, 'Verdadeiro se o texto contém o trecho.'],
   dividir: [T.lista(T.texto), 'Divide o texto no separador (espaço por padrão).'],
   trocar: [T.texto, 'Troca todas as ocorrências de um trecho por outro.'],
+  comeca_com: [T.logico, 'Verdadeiro se o texto começa com o trecho.'],
+  termina_com: [T.logico, 'Verdadeiro se o texto termina com o trecho.'],
+  repetir: [T.texto, 'O texto repetido o número de vezes indicado.'],
+  fatiar: [T.texto, 'Pedaço do texto de início até fim (sem incluir o fim). Aceita posições negativas.'],
+  posicao: [T.numero, 'Posição do trecho no texto, ou -1.'],
 };
 export const DOC_PALAVRAS: Record<string, string> = {
   se: 'Executa o bloco se a condição for verdadeira. Pode ter "senao se" e "senao".',
@@ -270,7 +290,7 @@ class Verificador {
         }
         const perdida = this.perdidas.get(e.nome);
         if (perdida) this.erro(e.linha, `"${e.nome}" foi criada dentro do ciclo da linha ${perdida} e some no fim de cada volta; para ela sobreviver, use "lembrar"`);
-        else this.erro(e.linha, `a variável "${e.nome}" não existe aqui`);
+        else this.erro(e.linha, `a variável "${e.nome}" não existe aqui${talvez(e.nome, [...Object.keys(NATIVAS), ...this.funcoesGlobais.keys(), ...this.escopos.flatMap((m) => [...m.keys()])])}`);
         return T.nada;
       }
       case 'lista': {
