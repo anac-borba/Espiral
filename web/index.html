@@ -32,6 +32,7 @@ h1{margin:0;font-size:clamp(38px,4.2vw,54px);font-weight:600;letter-spacing:-.03
 #rodar:hover{opacity:.88}#rodar:active{transform:scale(.97)}
 #compartilhar{all:unset;cursor:pointer;font-size:13px;color:var(--suave)}
 #compartilhar:hover{color:var(--texto)}
+#wasm{all:unset;cursor:pointer;font-size:13px;color:var(--suave);margin-left:14px}#wasm:hover{color:var(--texto)}#wasm[hidden]{display:none}
 .area{position:relative;height:340px;overflow:auto}
 .area pre,.area textarea{margin:0;padding:18px 22px;font:14px/1.9 'JetBrains Mono',ui-monospace,monospace;white-space:pre;tab-size:2;border:0;min-height:100%;width:100%}
 .area pre{position:absolute;inset:0;pointer-events:none;color:var(--texto);overflow:visible}
@@ -112,7 +113,7 @@ body.exp .det-abas,body.exp #det{display:none}
       <button id="m-dica" class="link">Ver dica</button><code id="m-dica-txt" hidden></code>
     </div>
     <div class="ed">
-      <div class="topo"><span id="nome">exemplo.esp</span><button id="compartilhar">Copiar link</button><button id="rodar">Rodar ▸</button></div>
+      <div class="topo"><span id="nome">exemplo.esp</span><button id="compartilhar">Copiar link</button><button id="wasm" title="Compila para WebAssembly e compara o tempo com a máquina virtual">WebAssembly ⚡</button><button id="rodar">Rodar ▸</button></div>
       <div class="area"><pre id="realce" aria-hidden="true"></pre><textarea id="codigo" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Código"></textarea></div>
       <div id="saida"></div>
       <div class="det-abas" id="det-abas"><button data-p="tempo">Linha do tempo</button><button data-p="ciclos">Ciclos</button><button data-p="bytecode">Bytecode</button></div>

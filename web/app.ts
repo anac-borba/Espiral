@@ -1,4 +1,4 @@
-import { executar, Parser, type Resultado } from '../src/index.ts';
+import { executar, executarWasm, Parser, type Resultado } from '../src/index.ts';
 import { desenharEspiral, type Desenho } from '../src/espiral.ts';
 import { PALAVRAS } from '../src/lexico.ts';
 import { MISSOES, verificarMissao } from '../src/expedicao.ts';
@@ -138,6 +138,32 @@ function rodar() {
   animar(r.passos);
 }
 
+// ---------- WebAssembly: roda nos dois e compara ----------
+async function rodarWasm() {
+  const fonte = codigo.value;
+  const fmt = (ms: number) => (ms < 10 ? ms.toFixed(1) : ms.toFixed(0)).replace('.', ',') + ' ms';
+  let t = performance.now();
+  const vm = executar(fonte, { gravar: false });
+  const tVm = performance.now() - t;
+  t = performance.now();
+  const w = await executarWasm(fonte);
+  const tW = performance.now() - t;
+  saida.classList.remove('ok');
+  if (!w.compilado) {
+    saida.classList.remove('erro');
+    saida.innerHTML = `<span class="meta">Este programa ainda não compila para WebAssembly: ${esc(w.motivo)}${w.linha ? ` (linha ${w.linha})` : ''}. Use "Rodar" para a máquina virtual.</span>`;
+    return;
+  }
+  saida.classList.toggle('erro', !!w.erro);
+  const linhas = w.saida.map(esc).join('\n');
+  const vezes = tW > 0 ? Math.round(tVm / tW) : 0;
+  const comparacao = vm.erro || w.saida.join('\n') !== vm.saida.join('\n')
+    ? 'a VM deu outro resultado'
+    : `máquina virtual ${fmt(tVm)} · WebAssembly ${fmt(tW)}${vezes > 1 ? ` · ${vezes}× mais rápido` : ''}`;
+  saida.innerHTML = (w.erro ? (linhas ? linhas + '\n' : '') + esc(w.erro) : linhas || '<span class="meta">(nada foi mostrado)</span>')
+    + `\n<span class="meta">${comparacao} · módulo de ${w.bytes} bytes</span>`;
+}
+
 // ---------- detalhes: linha do tempo, ciclos e bytecode ----------
 let ultimo: Resultado | null = null, painel = '';
 const NOMES_FIM: Record<string, string> = { normal: 'fim', supernova: 'supernova', sol: 'sol explodiu', escapar: 'escapou' };
@@ -257,6 +283,7 @@ function alternarModo() {
   $('modo').textContent = expedicao ? 'Playground' : 'Expedição';
   $('exemplo').hidden = expedicao; $('compartilhar').hidden = expedicao;
   $('rodar').textContent = expedicao ? 'Verificar ▸' : 'Rodar ▸';
+  $('wasm').hidden = expedicao;
   if (expedicao) {
     const proxima = MISSOES.findIndex((m) => !feitas.includes(m.id));
     abrirMissao(proxima < 0 ? MISSOES.length - 1 : proxima);
@@ -295,6 +322,7 @@ codigo.addEventListener('keydown', (e) => {
   }
 });
 $('rodar').onclick = rodar;
+$('wasm').onclick = () => { void rodarWasm(); };
 $('exemplo').onclick = () => { exemplo = (exemplo + 1) % EXEMPLOS.length; carregar(...EXEMPLOS[exemplo]); };
 $('compartilhar').onclick = async () => {
   const url = location.origin + location.pathname + '#c=' + codificar(codigo.value);

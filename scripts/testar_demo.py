@@ -48,6 +48,11 @@ def verificar(pg, expect):
     pg.fill("#codigo", 'mostar("oi")')
     pg.click("#rodar")
     expect(pg.locator("#saida")).to_contain_text('Você quis dizer "mostrar"?')
+    # O botão WebAssembly compila, roda e compara com a VM.
+    pg.fill("#codigo", 'func fib(n)\n  se n < 2\n    retornar n\n  fim\n  retornar fib(n - 1) + fib(n - 2)\nfim\nmostrar(fib(15))')
+    pg.click("#wasm")
+    expect(pg.locator("#saida")).to_contain_text("610", timeout=20000)
+    expect(pg.locator("#saida")).to_contain_text("WebAssembly")
     # A expedição verifica a primeira missão.
     pg.click("#modo")
     pg.fill("#codigo", 'mostrar("Olá, sistema solar!")')
