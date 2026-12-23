@@ -69,6 +69,18 @@ The standard library covers numbers (`soma`, `media`, `potencia`, `teto`...), li
 
 ## How it works inside
 
+```mermaid
+flowchart LR
+  src[".esp source"] --> lex["Lexer<br/>lexico.ts"] --> parser["Parser<br/>parser.ts"] --> ast["Syntax tree"]
+  ast --> comp["Compiler<br/>compilador.ts"] --> bc["Bytecode"] --> vm["Virtual machine<br/>vm.ts"]
+  ast --> types["Type checker<br/>analise.ts"]
+  ast --> spiral["Spiral layout<br/>espiral.ts"]
+  vm --> rec["Output, recorded steps,<br/>cycles and signals"]
+  types --> lsp["LSP server<br/>VS Code extension"]
+  rec --> use["Playground and<br/>VS Code debugger"]
+  spiral --> use
+```
+
 Everything is written from scratch, with no parsing or interpreter libraries.
 
 ```

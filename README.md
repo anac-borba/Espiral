@@ -85,6 +85,18 @@ Sintaxe com blocos terminados em `fim`, como Lua, e palavras-chave em português
 
 ## Como funciona por dentro
 
+```mermaid
+flowchart LR
+  fonte["Código .esp"] --> lex["Analisador léxico<br/>lexico.ts"] --> parser["Parser<br/>parser.ts"] --> ast["Árvore sintática"]
+  ast --> comp["Compilador<br/>compilador.ts"] --> bc["Bytecode"] --> vm["Máquina virtual<br/>vm.ts"]
+  ast --> tipos["Verificação de tipos<br/>analise.ts"]
+  ast --> desenho["Espiral<br/>espiral.ts"]
+  vm --> grav["Saída, passos gravados,<br/>ciclos e sinais"]
+  tipos --> lsp["Servidor LSP<br/>extensão do VS Code"]
+  grav --> uso["Playground e<br/>depurador do VS Code"]
+  desenho --> uso
+```
+
 Tudo é escrito do zero, sem bibliotecas de parsing ou interpretação.
 
 ```
