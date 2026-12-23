@@ -1,5 +1,3 @@
-// Análise estática: encontra erros antes de rodar e responde às perguntas do editor
-// (o que é isto? onde foi definido? o que posso escrever aqui?).
 import { talvez } from './sugestao.ts';
 import type { Expr, Instr, Programa } from './ast.ts';
 import { Compilador } from './compilador.ts';
@@ -10,7 +8,6 @@ import { Parser } from './parser.ts';
 export interface Diagnostico { linha: number; mensagem: string; gravidade: 'erro' | 'aviso' }
 export interface Simbolo { nome: string; tipo: 'funcao' | 'variavel' | 'lembrado' | 'parametro'; linha: number; detalhe: string }
 
-// ---------- tipos ----------
 type Tipo =
   | { k: 'numero' | 'texto' | 'logico' | 'nulo' | '?' }
   | { k: 'lista'; item: Tipo }
@@ -45,7 +42,6 @@ function unir(a: Tipo, b: Tipo): Tipo {
   return a;
 }
 
-// ---------- biblioteca ----------
 export const NATIVAS: Record<string, { ret: Tipo; doc: string; params: string }> = {
   mostrar: { ret: T.nulo, params: '...valores', doc: 'Escreve os valores na saída, separados por espaço.' },
   tamanho: { ret: T.numero, params: 'valor', doc: 'Quantidade de itens de uma lista, letras de um texto, campos de um objeto ou possibilidades de um valor quântico.' },
@@ -127,7 +123,6 @@ export const DOC_PALAVRAS: Record<string, string> = {
   fim: 'Fecha um bloco.',
 };
 
-// ---------- verificação ----------
 interface Info { tipo: Tipo; linha: number; tipoSimbolo: Simbolo['tipo']; doCiclo?: number }
 
 class Verificador {
@@ -135,14 +130,13 @@ class Verificador {
   simbolos: Simbolo[] = [];
   private escopos: Map<string, Info>[] = [new Map()];
   private funcoesGlobais = new Map<string, { params: number; linha: number }>();
-  private perdidas = new Map<string, number>(); // variáveis que sumiram no fim de um ciclo
+  private perdidas = new Map<string, number>();
   private dentroDeFuncao = 0;
 
   aviso(linha: number, mensagem: string) { this.diagnosticos.push({ linha, mensagem, gravidade: 'aviso' }); }
   erro(linha: number, mensagem: string) { this.diagnosticos.push({ linha, mensagem, gravidade: 'erro' }); }
 
   programa(p: Programa) {
-    // Funções declaradas no nível principal podem ser chamadas por outras funções antes da declaração.
     for (const s of p.corpo) if (s.tipo === 'funcDecl') this.funcoesGlobais.set(s.funcao.nome!, { params: s.funcao.params.length, linha: s.linha });
     this.bloco(p.corpo);
   }
@@ -178,7 +172,6 @@ class Verificador {
       }
       case 'lembrar': {
         const v = this.expr(s.valor);
-        // Fica fora da volta do ciclo: um escopo abaixo, se estiver dentro de um ciclo.
         const onde = this.escopos.length >= 2 && this.cicloAtivo ? this.escopos.length - 2 : this.escopos.length - 1;
         if (!this.escopos[onde].has(s.nome)) this.definir(s.nome, { tipo: v, linha: s.linha, tipoSimbolo: 'lembrado' }, onde);
         return;

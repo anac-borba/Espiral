@@ -1,8 +1,3 @@
-// espiral                          terminal interativo
-// espiral programa.esp             executa (--bytecode mostra o bytecode, --semente N fixa os sorteios,
-//                                  --wasm compila para WebAssembly quando o programa permite)
-// espiral verificar programa.esp   procura erros sem executar
-// espiral formatar programa.esp    mostra o código formatado (--escrever grava no arquivo)
 import { readFileSync, writeFileSync } from 'node:fs';
 import { verificar } from './analise.ts';
 import { formatar } from './formatador.ts';

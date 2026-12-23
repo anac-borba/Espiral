@@ -1,5 +1,3 @@
-// Servidor de linguagem (LSP) da Espiral. Funciona no VS Code e em qualquer editor com LSP
-// (Neovim, Helix, Zed): rode "node dist/servidor.js --stdio".
 import {
   CompletionItemKind, createConnection, DiagnosticSeverity, MarkupKind, ProposedFeatures, SymbolKind,
   TextDocumentSyncKind, TextDocuments, type CompletionItem,

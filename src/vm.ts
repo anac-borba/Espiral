@@ -82,14 +82,13 @@ export class VM {
   get totalPassos() { return this.contador; }
 
   executar(principal: Proto) {
-    // Os globais continuam entre execuções (é assim que o REPL lembra das linhas anteriores).
     this.tarefas = [];
     this.canais.clear();
     const main = this.novaTarefa('principal', { proto: principal, ip: 0, amb: this.globais, base: 0 });
     let vez = 0;
     while (true) {
       const vivas = this.tarefas.filter((t) => !t.terminada);
-      if (main.terminada && vivas.every((t) => t.esperando)) return; // sobrou só quem está esperando um sinal
+      if (main.terminada && vivas.every((t) => t.esperando)) return;
       const prontas = vivas.filter((t) => !t.esperando);
       if (!prontas.length) {
         this.ativar(main);
@@ -97,10 +96,9 @@ export class VM {
         this.linha = q.proto.codigo[q.ip].linha || this.linha;
         this.erro(`silêncio no sistema solar: tudo está sintonizado esperando, e ninguém vai emitir. O programa principal espera a frequência "${main.esperando}"`);
       }
-      // Revezamento: cada tarefa pronta roda uma fatia de instruções, na ordem.
       const t = prontas[vez++ % prontas.length];
       this.ativar(t);
-      this.fatia = 3; // instruções da linguagem por vez
+      this.fatia = 3;
       this.motivo = 'fim';
       this.rodar(1);
       if (this.motivo === 'fim') t.terminada = true;
@@ -122,7 +120,6 @@ export class VM {
 
   private erro(msg: string): never { throw new ErroEspiral('execucao', msg, this.linha); }
 
-  // ---------- laço principal ----------
   /** Executa até a pilha de quadros ficar menor que `ate` (permite chamadas reentrantes das nativas). */
   private rodar(ate: number): Valor {
     let retorno: Valor = null;
@@ -154,7 +151,6 @@ export class VM {
         case 'NAO': this.pilha.push(this.mapearQuantico([this.tirar()], ([v]) => !verdadeiro(v))); break;
         case 'JUNTAR_TEXTO': {
           const partes = this.pilha.splice(this.pilha.length - (ins.a as number)) as Valor[];
-          // Na interpolação, um valor quântico aparece com todas as possibilidades: ⟨a | b⟩.
           this.pilha.push(partes.map((v) => formatar(v)).join(''));
           break;
         }
@@ -196,7 +192,6 @@ export class VM {
           retorno = this.tirar();
           const fim = this.quadros.pop()!;
           this.pilha.length = fim.base;
-          // Um ciclo aberto dentro da função termina junto com ela.
           while (this.ciclos.length && this.ciclos[this.ciclos.length - 1].quadro >= this.quadros.length) this.ciclos.pop();
           if (this.quadros.length >= ate) this.pilha.push(retorno);
           break;
@@ -238,7 +233,6 @@ export class VM {
           this.pilha.push(ehQuantico(v) ? v.opcoes[Math.floor(this.sortear() * v.opcoes.length)] : v);
           break;
         }
-        // ---------- sinais ----------
         case 'EMITIR': {
           const valor = this.tirar(), freq = this.frequencia(this.tirar());
           const fila = this.canais.get(freq) ?? [];
@@ -253,7 +247,6 @@ export class VM {
           const fila = this.canais.get(freq);
           if (fila && fila.length) { this.pilha.push(fila.shift()!); break; }
           if (this.profundidadeNativa > 0) this.erro('não dá para sintonizar dentro de mapear, filtrar ou ordenar');
-          // Ninguém emitiu ainda: a tarefa dorme e repete esta instrução quando acordar.
           this.pilha.push(freq);
           q.ip--;
           this.tarefa.esperando = freq;
@@ -271,7 +264,6 @@ export class VM {
           this.novaTarefa(`${f.proto.nome}#${this.tarefas.length}`, { proto: f.proto, ip: 0, amb, base: 0 });
           break;
         }
-        // ---------- loop temporal ----------
         case 'CICLO_ENTRAR':
           this.ciclos.push({ quadro: this.quadros.length - 1, fimVolta: ins.a as number, saida: ins.b as number, numero: 0, altura: this.pilha.length, fora: q.amb, passos: 0, linha: ins.linha });
           break;
@@ -279,7 +271,7 @@ export class VM {
           const c = this.cicloAtual();
           if (++c.numero > this.op.maxCiclos) this.erro(`o ciclo passou de ${this.op.maxCiclos} voltas; ele precisa de um "ate" ou de um "escapar"`);
           c.passos = 0;
-          q.amb = new Ambiente(c.fora); // tudo o que for criado nesta volta some no fim dela
+          q.amb = new Ambiente(c.fora);
           this.eventos.push({ passo: this.passos.length, ciclo: c.numero, linha: ins.linha });
           break;
         }
@@ -298,7 +290,6 @@ export class VM {
     return retorno;
   }
 
-  // ---------- auxiliares da pilha ----------
   private tirar(): Valor { return this.pilha.pop() as Valor; }
   private topo(): Valor { return this.pilha[this.pilha.length - 1] as Valor; }
 
@@ -326,7 +317,6 @@ export class VM {
     if (++this.contador > this.op.maxPassos) this.erro(`o programa passou de ${this.op.maxPassos.toLocaleString('pt-BR')} passos; talvez haja um laço infinito`);
     const c = this.ciclos[this.ciclos.length - 1];
     if (c && ++c.passos > this.op.passosPorCiclo) {
-      // O sol explode sozinho: a volta acaba e o próximo ciclo começa.
       this.saida.push(`☀ O sol explodiu no ciclo ${c.numero}: a volta passou de ${this.op.passosPorCiclo.toLocaleString('pt-BR')} passos.`);
       this.supernova('sol');
       return;
@@ -350,7 +340,6 @@ export class VM {
     return r;
   }
 
-  // ---------- ciclos ----------
   private cicloAtual(): RegistroCiclo { return this.ciclos[this.ciclos.length - 1]; }
 
   /** Onde `lembrar` guarda: fora da volta do ciclo atual, se o ciclo estiver neste mesmo quadro. */
@@ -370,7 +359,6 @@ export class VM {
   private supernova(motivo: 'supernova' | 'sol') {
     const c = this.desenrolarAte(this.cicloAtual());
     this.fecharVolta(c, motivo);
-    // Pula direto para o teste do "ate", logo depois do CICLO_FIM_VOLTA.
     this.quadros[c.quadro].ip = c.fimVolta + 1;
   }
 
@@ -382,7 +370,6 @@ export class VM {
     this.diario.push({ ciclo: c.numero, fim, valores, linha: this.linha });
   }
 
-  // ---------- operações ----------
   private superpor(opcoes: Valor[]): Valor {
     const unicas: Valor[] = [];
     for (const o of opcoes) for (const x of ehQuantico(o) ? o.opcoes : [o]) if (!unicas.some((u) => iguais(u, x))) unicas.push(x);
@@ -452,7 +439,6 @@ export class VM {
     });
   }
 
-  // ---------- chamadas ----------
   private chamar(f: Valor, args: Valor[]) {
     if (ehObjeto(f) && f.tipo === 'nativa') { this.pilha.push(f.fn(args, this.linha)); return; }
     if (!ehObjeto(f) || f.tipo !== 'funcao') this.erro(`${ehQuantico(f) ? 'um valor quântico' : `um valor do tipo ${tipoDe(f)}`} não pode ser chamado como função`);
@@ -544,7 +530,6 @@ export class VM {
     return [pos(args[0]), args.length > 1 ? pos(args[1]) : total];
   }
 
-  // ---------- funções prontas ----------
   private registrarNativas() {
     const def = (nome: string, fn: (args: Valor[]) => Valor) => this.nativas.set(nome, { tipo: 'nativa', nome, fn });
     const num = (v: Valor, f: string) => { if (typeof v !== 'number') this.erro(`${f}() espera um número, não ${tipoDe(v)}`); return v; };

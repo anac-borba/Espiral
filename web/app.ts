@@ -18,7 +18,6 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const codigo = $<HTMLTextAreaElement>('codigo'), realce = $('realce'), saida = $('saida');
 const ceu = $<HTMLCanvasElement>('ceu'), g = ceu.getContext('2d')!;
 
-// ---------- realce de sintaxe ----------
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 function colorir(fonte: string): string {
   return fonte.replace(/(#[^\n]*)|("(?:[^"\\\n]|\\.)*"?)|(\b\d+(?:\.\d+)?\b)|([\p{L}_][\p{L}\p{N}_]*)(\s*\()?|([^#"\p{L}\d_]+)/gu,
@@ -40,10 +39,9 @@ function atualizarRealce() {
   codigo.style.height = codigo.scrollHeight + 'px';
 }
 
-// ---------- espiral de pó ----------
 interface Grao { x: number; y: number; r: number; a: number; cor: number }
 let desenho: Desenho | null = null, graos: Grao[] = [];
-let aceso = new Map<number, number>(); // índice do nó -> brilho (0..1)
+let aceso = new Map<number, number>();
 
 function noturno() { return document.documentElement.dataset.tema === 'noite'; }
 function paleta() {
@@ -99,7 +97,6 @@ function pintar() {
   g.clearRect(0, 0, r.width, r.height);
   if (!desenho) return;
   const [x0, y0, x1, y1] = desenho.limites;
-  // a espiral ocupa no máximo ~62% do palco, para respirar
   const esc = escalaAtual();
   const ox = r.width / 2 - ((x0 + x1) / 2) * esc, oy = r.height / 2 - ((y0 + y1) / 2) * esc;
   const cores = paleta();
@@ -119,7 +116,6 @@ function pintar() {
   g.globalAlpha = 1;
 }
 
-// ---------- execução ----------
 let animacao = 0;
 function rodar() {
   cancelAnimationFrame(animacao);
@@ -138,7 +134,6 @@ function rodar() {
   animar(r.passos);
 }
 
-// ---------- WebAssembly: roda nos dois e compara ----------
 async function rodarWasm() {
   const fonte = codigo.value;
   const fmt = (ms: number) => (ms < 10 ? ms.toFixed(1) : ms.toFixed(0)).replace('.', ',') + ' ms';
@@ -164,7 +159,6 @@ async function rodarWasm() {
     + `\n<span class="meta">${comparacao} · módulo de ${w.bytes} bytes</span>`;
 }
 
-// ---------- detalhes: linha do tempo, ciclos e bytecode ----------
 let ultimo: Resultado | null = null, painel = '';
 const NOMES_FIM: Record<string, string> = { normal: 'fim', supernova: 'supernova', sol: 'sol explodiu', escapar: 'escapou' };
 function preencherDetalhes() {
@@ -218,7 +212,6 @@ function animar(passos: { linha: number }[]) {
   animacao = requestAnimationFrame(quadro);
 }
 
-// ---------- expedição (tutorial) ----------
 let expedicao = false, atual = 0;
 let feitas: string[] = [];
 try { feitas = JSON.parse(localStorage.getItem('espiral-expedicao') || '[]'); } catch { feitas = []; }
@@ -292,7 +285,6 @@ function alternarModo() {
 $('modo').onclick = alternarModo;
 $('m-dica').onclick = () => { $('m-dica-txt').hidden = !$('m-dica-txt').hidden; };
 
-// ---------- links de compartilhamento (o código vai na URL) ----------
 function codificar(t: string) {
   const bytes = new TextEncoder().encode(t);
   let bin = ''; bytes.forEach((b) => (bin += String.fromCharCode(b)));
@@ -307,7 +299,6 @@ function aviso(texto: string) {
   setTimeout(() => a.classList.remove('on'), 1600);
 }
 
-// ---------- eventos ----------
 let exemplo = 0;
 function carregar(nome: string, fonte: string) {
   $('nome').textContent = nome; codigo.value = fonte; atualizarRealce(); rodar();

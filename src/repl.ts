@@ -1,4 +1,3 @@
-// Terminal interativo: cada linha roda na mesma máquina virtual, então as variáveis continuam.
 import { createInterface } from 'node:readline';
 import { Compilador } from './compilador.ts';
 import { ErroEspiral } from './erros.ts';

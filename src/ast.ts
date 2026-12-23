@@ -1,5 +1,3 @@
-// Árvore sintática da Espiral. Todo nó guarda a linha de origem.
-
 export type Expr =
   | { tipo: 'numero'; valor: number; linha: number }
   | { tipo: 'texto'; partes: (string | Expr)[]; linha: number }

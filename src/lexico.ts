@@ -12,7 +12,6 @@ export interface Token {
   coluna?: number;
 }
 
-// Palavras reservadas. Formas com acento são aceitas e convertidas para a forma sem acento.
 export const PALAVRAS = new Set([
   'se', 'senao', 'fim', 'enquanto', 'para', 'em', 'de', 'ate', 'passo', 'func', 'retornar',
   'parar', 'continuar', 'ciclo', 'supernova', 'escapar', 'lembrar', 'quantico', 'observar',
@@ -61,8 +60,6 @@ export function tokenizar(fonte: string): Token[] {
     }
 
     if (c === '"') {
-      // Guarda o texto bruto; a interpolação {expr} é analisada depois, pelo parser.
-      // Dentro de {...} pode haver outros textos entre aspas, então as chaves são contadas.
       const inicio = linha;
       let j = i + 1, chaves = 0, bruto = '';
       while (true) {
@@ -72,7 +69,6 @@ export function tokenizar(fonte: string): Token[] {
         if (d === '\\' && chaves === 0) { bruto += d + (fonte[j + 1] ?? ''); j += 2; continue; }
         if (d === '"' && chaves === 0) break;
         if (d === '"' && chaves > 0) {
-          // Texto aninhado dentro da interpolação.
           let k = j + 1;
           while (k < fonte.length && fonte[k] !== '"') { if (fonte[k] === '\\') k++; k++; }
           bruto += fonte.slice(j, k + 1); j = k + 1; continue;

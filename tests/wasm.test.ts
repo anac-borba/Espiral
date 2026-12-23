@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { executar, executarWasm } from '../src/index.ts';
 
-// Cada programa roda na VM e no WebAssembly; a saída tem que ser idêntica.
 const PROGRAMAS: Record<string, string> = {
   aritmetica: 'mostrar(1 + 2 * 3, 10 / 4, 7 % 3, -7 % 3, 7 % -3, 2.5 * 2)',
   comparacoes: 'mostrar(1 < 2, 2 <= 1, 3 == 3, 3 != 3, nao (1 > 2), verdadeiro e falso, falso ou verdadeiro)',

@@ -1,4 +1,3 @@
-// Conversa com a sessão de depuração como o VS Code faria, pelo protocolo de depuração.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -40,7 +39,6 @@ test('para na entrada, nos pontos de parada, mostra variáveis e anda para trás
   assert.equal(vars().i, '2');
   assert.equal(vars().total, '1');
 
-  // Para trás: volta ao ponto de parada anterior, com as variáveis daquele momento.
   pedir('reverseContinue', { threadId: 1 });
   assert.equal(vars().i, '1');
   assert.equal(resposta(pedir('evaluate', { expression: 'total' })).body.result, '0');

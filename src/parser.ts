@@ -15,7 +15,6 @@ export class Parser {
     return { corpo };
   }
 
-  // ---------- utilitários ----------
   private get atual() { return this.tokens[this.pos]; }
   private espiar(n = 1) { return this.tokens[Math.min(this.pos + n, this.tokens.length - 1)]; }
   private avancar() { return this.tokens[this.pos++]; }
@@ -51,7 +50,6 @@ export class Parser {
   }
   private pularLinhas() { while (this.aceitar('linha')); }
 
-  // ---------- instruções ----------
   /** Lê instruções até encontrar uma das palavras de parada (sem consumi-la). */
   private bloco(paradas: string[], abertura?: Token): Instr[] {
     const corpo: Instr[] = [];
@@ -134,7 +132,6 @@ export class Parser {
         case 'fim': this.erro('"fim" sem um bloco aberto');
       }
     }
-    // Atribuição ou expressão.
     const expr = this.expressao();
     if (this.eh('simbolo') && ['=', '+=', '-=', '*=', '/='].includes(this.atual.valor)) {
       if (!['nome', 'membro', 'indice'].includes(expr.tipo)) this.erro('só dá para atribuir a um nome, a um campo ou a uma posição de lista');
@@ -206,7 +203,6 @@ export class Parser {
       } while (this.aceitar('simbolo', ','));
     }
     this.esperar('simbolo', ')', 'para fechar os parâmetros da função');
-    // Forma curta: func(x) => x * 2
     if (this.aceitar('simbolo', '=>')) {
       const valor = this.expressao();
       return { tipo: 'funcao', nome, params, corpo: [{ tipo: 'retornar', valor, linha: valor.linha }], linha: abertura.linha };
@@ -219,7 +215,6 @@ export class Parser {
 
   terminou() { return this.atual.tipo === 'fim'; }
 
-  // ---------- expressões (da menor para a maior precedência) ----------
   expressao(): Expr { return this.ou(); }
 
   private ou(): Expr {

@@ -1,4 +1,3 @@
-// Conversa com o servidor de linguagem pelo protocolo LSP, como um editor faria.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';

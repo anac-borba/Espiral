@@ -1,4 +1,3 @@
-// Compara a VM com o WebAssembly nos mesmos programas: npm run comparar-wasm
 import { executar, executarWasm } from '../src/index.ts';
 
 const PROGRAMAS: [string, string][] = [

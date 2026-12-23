@@ -1,5 +1,3 @@
-// Tutorial em forma de expedição: cada planeta ensina uma parte da linguagem.
-// A verificação roda o código da pessoa e, logo depois, um código de teste escondido.
 import { executar, type Resultado } from './index.ts';
 
 export interface Missao {
@@ -118,7 +116,6 @@ export function verificarMissao(m: Missao, fonte: string): Veredito {
   if (resultado.erro) return { ok: false, mensagens: [resultado.erro.message], resultado };
   const faltando = m.requisitos.filter((r) => !r.padrao.test(fonte.replace(/#.*$/gm, ''))).map((r) => r.mensagem);
   if (m.id === 'fogueira' && !resultado.saida.includes('Olá, sistema solar!')) faltando.push('A saída precisa ser exatamente "Olá, sistema solar!".');
-  // O teste vê a saída do programa na variável __saida.
   const saida = JSON.stringify(resultado.saida.join('\n')).replace(/\{/g, '\\{').replace(/\}/g, '\\}');
   const teste = executar(`${fonte}\n__saida = ${saida}\n${m.teste}`, { gravar: false, semente: 22 });
   const erros = teste.erro ? [teste.erro.message] : teste.saida.filter((s) => s.startsWith('__erro: ')).map((s) => s.slice(8));

@@ -16,7 +16,6 @@ export function activate(contexto: vscode.ExtensionContext) {
   cliente = new LanguageClient('espiral', 'Espiral', servidor, opcoes);
   cliente.start();
 
-  // "Espiral: rodar o arquivo atual" mostra a saída num painel.
   const saida = vscode.window.createOutputChannel('Espiral');
   contexto.subscriptions.push(vscode.commands.registerCommand('espiral.rodar', () => {
     const editor = vscode.window.activeTextEditor;
@@ -28,13 +27,11 @@ export function activate(contexto: vscode.ExtensionContext) {
     saida.show(true);
   }));
 
-  // Depurador: pontos de parada, passo a passo e passo para trás, com as variáveis de cada passo.
   contexto.subscriptions.push(vscode.debug.registerDebugAdapterDescriptorFactory('espiral', {
     createDebugAdapterDescriptor: () => new vscode.DebugAdapterInlineImplementation(new AdaptadorEspiral()),
   }));
   contexto.subscriptions.push(vscode.debug.registerDebugConfigurationProvider('espiral', {
     resolveDebugConfiguration(_pasta, config) {
-      // F5 sem launch.json: depura o arquivo aberto.
       if (!config.type && !config.request && !config.name) {
         const editor = vscode.window.activeTextEditor;
         if (editor?.document.languageId !== 'espiral') return undefined;

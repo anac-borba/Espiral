@@ -55,7 +55,6 @@ export function desenharEspiral(programa: Programa): Desenho {
   function espiral(instrs: Instr[], cx: number, cy: number, giro0: number, nivel: number, sentido: 1 | -1) {
     if (!instrs.length) return;
     const a = nivel === 0 ? 0.25 : 0.22, b = 0.2 * Math.pow(0.78, nivel);
-    // Espaçamento por ângulo: a espiral sempre dá algumas voltas, mesmo com poucas instruções.
     const voltas = nivel === 0 ? Math.min(5, 2.2 + 0.08 * instrs.length) : Math.min(2.4, 0.9 + 0.12 * instrs.length);
     const passo = (voltas * 2 * Math.PI) / Math.max(1, instrs.length);
     const pontos: [number, number][] = [];
@@ -72,14 +71,12 @@ export function desenharEspiral(programa: Programa): Desenho {
       const { tipo, filhos } = classificar(s);
       nos.push({ x, y, linha: s.linha, tipo, nivel });
       filhos.forEach((corpo, k) => {
-        // Ramo para fora da espiral, girando no sentido contrário.
         const sai = giro0 + sentido * theta + (k - (filhos.length - 1) / 2) * 0.8;
         const d = 0.75 * Math.pow(0.8, nivel);
         espiral(corpo, x + d * Math.cos(sai), y + d * Math.sin(sai), sai + Math.PI, nivel + 1, (sentido * -1) as 1 | -1);
         tracos.push({ pontos: [[x, y], [x + d * Math.cos(sai) * 0.7, y + d * Math.sin(sai) * 0.7]], nivel: nivel + 1 });
       });
     });
-    // Um pouco de cauda depois do último ponto, como nos textos em espiral.
     for (let k = 0; k < 18; k++) { theta += 0.04; pontos.push(ponto(theta)); }
     tracos.push({ pontos, nivel });
   }

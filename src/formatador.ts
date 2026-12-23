@@ -28,9 +28,7 @@ function juntar(tokens: Token[]): string {
     if (p) {
       if (t.tipo === 'simbolo' && SEM_ESPACO_ANTES.has(t.valor)) espaco = false;
       if (p.tipo === 'simbolo' && SEM_ESPACO_DEPOIS.has(p.valor)) espaco = false;
-      // Chamada e índice: nome( e lista[ sem espaço; func( também.
       if (t.tipo === 'simbolo' && (t.valor === '(' || t.valor === '[') && (ehValor(p) || (p.tipo === 'palavra' && p.valor === 'func'))) espaco = false;
-      // Menos unário: -x depois de operador, vírgula, abertura ou palavra-chave.
       if (p.tipo === 'simbolo' && p.valor === '-' && !ehValor(pp) && i >= 1) espaco = false;
       if (t.tipo === 'simbolo' && t.valor === '}' && p.tipo === 'simbolo' && p.valor === '{') espaco = false;
     }
@@ -64,11 +62,9 @@ export function formatar(fonte: string): string {
       if (fechaColchete && colchetes > 0) recuo = nivel;
       let abre = primeiro?.tipo === 'palavra' && ABRE_BLOCO.has(primeiro.valor) ? 1 : 0;
       tokens.forEach((t, i) => {
-        // func em forma de bloco (sem =>) abre um bloco que fecha com fim.
         if (t.tipo === 'palavra' && t.valor === 'func' && !tokens!.slice(i).some((x) => x.valor === '=>')) abre++;
       });
       const fecha = tokens.filter((t) => t.tipo === 'palavra' && t.valor === 'fim').length;
-      // "senao" fecha e abre ao mesmo tempo: o nível não muda.
       if (!(primeiro?.tipo === 'palavra' && primeiro.valor === 'senao')) nivel = Math.max(0, nivel + abre - fecha);
       for (const t of tokens) {
         if (t.tipo === 'simbolo' && ['(', '[', '{'].includes(t.valor)) colchetes++;

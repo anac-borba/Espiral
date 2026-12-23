@@ -45,7 +45,6 @@ export class Compilador {
     return c.proto;
   }
 
-  // ---------- emissão ----------
   private emitir(op: string, a?: number | string, b?: number | string, linha = 0): number {
     this.proto.codigo.push({ op, a, b, linha });
     return this.proto.codigo.length - 1;
@@ -60,7 +59,6 @@ export class Compilador {
   private remendar(i: number, alvo = this.aqui()) { this.proto.codigo[i].a = alvo; }
   private erro(msg: string, linha: number): never { throw new ErroEspiral('sintaxe', msg, linha); }
 
-  // ---------- instruções ----------
   private instrucoes(lista: Instr[]) { for (const i of lista) this.instrucao(i); }
 
   private instrucao(s: Instr) {
@@ -72,7 +70,6 @@ export class Compilador {
         return;
       case 'atribuir': return this.atribuir(s);
       case 'lembrar': {
-        // Se já foi lembrado num ciclo anterior, o valor antigo vence e a expressão nem é avaliada.
         const pulo = this.emitir('SE_LEMBRADO', 0, s.nome, s.linha);
         this.expr(s.valor);
         this.emitir('LEMBRAR', s.nome, undefined, s.linha);
@@ -112,7 +109,6 @@ export class Compilador {
         this.instrucoes(s.corpo);
         this.emitir('PULAR', inicio, undefined, s.linha);
         this.remendar(prox);
-        // `parar` precisa tirar o iterador da pilha: isso é feito antes do pulo, no próprio `parar`.
         this.fecharLaco(laco, inicio, this.aqui());
         return;
       }
@@ -138,7 +134,6 @@ export class Compilador {
         return;
       }
       case 'ciclo': {
-        // CICLO_ENTRAR guarda onde fica o fim de cada volta e a saída do ciclo inteiro.
         const entrar = this.emitir('CICLO_ENTRAR', 0, 0, s.linha);
         const volta = this.emitir('CICLO_VOLTA', undefined, undefined, s.linha);
         const lacosFora = this.lacos;
@@ -169,7 +164,7 @@ export class Compilador {
         const laco = this.lacos[this.lacos.length - 1];
         if (!laco) this.erro(`"${s.tipo}" só pode ser usado dentro de "enquanto" ou "para"`, s.linha);
         if (s.tipo === 'parar') {
-          if (laco.tipo === 'paraEm') this.emitir('DESCARTAR', undefined, undefined, s.linha); // tira o iterador
+          if (laco.tipo === 'paraEm') this.emitir('DESCARTAR', undefined, undefined, s.linha);
           laco.quebras.push(this.emitir('PULAR', 0, undefined, s.linha));
         } else laco.continuacoes.push(this.emitir('PULAR', 0, undefined, s.linha));
         return;
@@ -237,7 +232,6 @@ export class Compilador {
     this.emitir('FUNCAO', this.proto.protos.length - 1, undefined, f.linha);
   }
 
-  // ---------- expressões ----------
   private expr(e: Expr) {
     const l = e.linha;
     switch (e.tipo) {
@@ -267,7 +261,6 @@ export class Compilador {
       }
       case 'chamada':
         if (e.alvo.tipo === 'membro') {
-          // Chamada de método: lista.adicionar(x) passa a lista como "dono".
           this.expr(e.alvo.alvo);
           e.args.forEach((a) => this.expr(a));
           this.emitir('METODO', e.alvo.nome, e.args.length, l);
@@ -285,7 +278,6 @@ export class Compilador {
       case 'observar':
         this.expr(e.valor);
         this.emitir('OBSERVAR', undefined, undefined, l);
-        // Observar uma variável muda a própria variável: a superposição acaba para sempre.
         if (e.valor.tipo === 'nome') { this.emitir('DUPLICAR', undefined, undefined, l); this.emitir('ATRIBUIR', e.valor.nome, undefined, l); }
         return;
     }

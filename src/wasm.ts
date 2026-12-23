@@ -1,16 +1,3 @@
-// Compilador da Espiral para WebAssembly.
-//
-// Gera o binário .wasm direto da árvore sintática, sem bibliotecas. Cobre a parte
-// numérica da linguagem: números, comparações, "e"/"ou"/"nao", variáveis, se/senao,
-// enquanto, para ... de ... ate, funções (com recursão), retornar e mostrar(...),
-// inclusive com textos interpolados. Programas que usam o resto (textos guardados em
-// variáveis, listas, objetos, ciclos, valores quânticos, sinais) não são compilados:
-// a função diz por quê e o programa continua rodando na máquina virtual.
-//
-// Todo valor numérico é um f64; comparações viram i32 (0 ou 1) e só existem dentro de
-// condições ou de mostrar(). Os erros que a VM detecta (divisão por zero, passo zero,
-// raiz de negativo, laço infinito) também são detectados aqui, com a mesma mensagem.
-
 import type { Expr, Instr, Programa } from './ast.ts';
 import { formatarNumero } from './valores.ts';
 
@@ -27,7 +14,6 @@ class NaoCompilavel extends Error {
   }
 }
 
-// ---------- codificação binária ----------
 const T_I32 = 0x7f, T_F64 = 0x7c;
 const OP = {
   unreachable: 0x00, block: 0x02, loop: 0x03, if: 0x04, else: 0x05, end: 0x0b, br: 0x0c, br_if: 0x0d, return: 0x0f,
@@ -37,7 +23,7 @@ const OP = {
   f64_abs: 0x99, f64_neg: 0x9a, f64_ceil: 0x9b, f64_floor: 0x9c, f64_trunc: 0x9d, f64_sqrt: 0x9f,
   f64_add: 0xa0, f64_sub: 0xa1, f64_mul: 0xa2, f64_div: 0xa3, f64_min: 0xa4, f64_max: 0xa5,
 };
-const VAZIO = 0x40; // tipo de bloco sem resultado
+const VAZIO = 0x40;
 
 function uleb(n: number): number[] {
   const b: number[] = [];
@@ -63,7 +49,6 @@ const nome = (s: string) => { const u = [...new TextEncoder().encode(s)]; return
 const vetor = (itens: number[][]) => [...uleb(itens.length), ...itens.flat()];
 const secao = (id: number, conteudo: number[]) => [id, ...uleb(conteudo.length), ...conteudo];
 
-// Funções importadas do JavaScript (índices fixos, antes das funções do programa).
 const IMPORTS = [
   { nome: 'parte_num', params: [T_F64], res: [] as number[] },
   { nome: 'parte_logico', params: [T_I32], res: [] },
@@ -82,7 +67,6 @@ export const ERROS: Record<number, (maxPassos: number) => string> = {
   4: () => 'raiz() de número negativo',
 };
 
-// ---------- análise: quem é global, quem é função ----------
 function nomesAtribuidos(corpo: Instr[], dest: Set<string>) {
   for (const s of corpo) {
     if (s.tipo === 'atribuir' && s.alvo.tipo === 'nome') dest.add(s.alvo.nome);
@@ -113,7 +97,7 @@ export function compilarWasm(programa: Programa): Compilacao {
 class Gerador {
   private funcoes: FuncDecl[] = [];
   private indiceFuncao = new Map<string, number>();
-  private globais = new Map<string, number>(); // 0 é o combustível (limite de passos)
+  private globais = new Map<string, number>();
   private textos: number[] = [];
   private posTexto = new Map<string, [number, number]>();
   private tipos: string[] = [];
@@ -124,7 +108,7 @@ class Gerador {
         const f = s.funcao;
         if (!f.nome) throw new NaoCompilavel('função sem nome', s.linha);
         if (this.indiceFuncao.has(f.nome)) throw new NaoCompilavel(`a função "${f.nome}" é declarada duas vezes`, s.linha);
-        this.indiceFuncao.set(f.nome, IMPORTS.length + 1 + this.funcoes.length); // +1: a principal vem antes
+        this.indiceFuncao.set(f.nome, IMPORTS.length + 1 + this.funcoes.length);
         this.funcoes.push(f);
       }
     }
@@ -166,10 +150,9 @@ class Gerador {
     });
     const imports = [
       ...IMPORTS.map((f, i) => [...nome('env'), ...nome(f.nome), 0x00, ...uleb(impTipos[i])]),
-      [...nome('env'), ...nome('passos'), 0x03, T_F64, 0x00], // global importada: limite de passos
+      [...nome('env'), ...nome('passos'), 0x03, T_F64, 0x00],
     ];
     const globais = [...this.globais.values()].map(() => [T_F64, 0x01, OP.f64_const, ...f64(0), OP.end]);
-    // O combustível é a global 1 do módulo (a 0 é a importada); as variáveis vêm depois.
     globais.unshift([T_F64, 0x01, OP.global_get, 0, OP.end]);
     const paginas = Math.max(1, Math.ceil(this.textos.length / 65536));
     return new Uint8Array([
@@ -185,7 +168,6 @@ class Gerador {
     ]);
   }
 
-  // usados pelas funções
   global(n: string) { const g = this.globais.get(n); return g === undefined ? undefined : g + 1; }
   funcao(n: string) { const i = this.indiceFuncao.get(n); return i === undefined ? undefined : { i, decl: this.funcoes[i - IMPORTS.length - 1] }; }
   ehGlobal(n: string) { return this.globais.has(n); }
@@ -197,7 +179,7 @@ const COMBUSTIVEL = 1;
 class Funcao {
   private locais = new Map<string, number>();
   private nLocais = 0;
-  private extras: number[] = []; // tipos dos locais além dos parâmetros
+  private extras: number[] = [];
   private c: number[] = [];
   private rotulos: { tipo: 'saida' | 'continuar' | 'outro' }[] = [];
 
@@ -226,10 +208,9 @@ class Funcao {
       if (!sempreRetorna(this.corpo)) {
         throw new NaoCompilavel(`a função "${this.decl.nome}" pode terminar sem retornar um número`, this.decl.linha);
       }
-      this.emit(OP.unreachable); // nunca chega aqui: todos os caminhos retornam
+      this.emit(OP.unreachable);
     }
     this.emit(OP.end);
-    // Locais agrupados por tipo, como o formato pede.
     const grupos: number[][] = [];
     for (const t of this.extras) {
       const u = grupos[grupos.length - 1];
@@ -262,7 +243,6 @@ class Funcao {
     throw new NaoCompilavel(`"${tipo === 'saida' ? 'parar' : 'continuar'}" fora de um laço`, linha);
   }
 
-  // ---------- instruções ----------
   private instrucoes(corpo: Instr[]) { for (const s of corpo) this.instrucao(s); }
 
   private instrucao(s: Instr) {
@@ -318,7 +298,6 @@ class Funcao {
         this.emit(OP.end);
         this.bloco(OP.block, 'saida', () => this.bloco(OP.loop, 'outro', () => {
           this.queimar();
-          // passo > 0 ? i <= fim : i >= fim
           this.emit(OP.local_get, ...uleb(passo), OP.f64_const, ...f64(0), OP.f64_gt, OP.if, T_I32);
           this.carregar(s.nome, s.linha); this.emit(OP.local_get, ...uleb(fim), OP.f64_le, OP.else);
           this.carregar(s.nome, s.linha); this.emit(OP.local_get, ...uleb(fim), OP.f64_ge, OP.end);
@@ -365,7 +344,6 @@ class Funcao {
     this.emit(OP.call, t === 'num' ? IMP.parte_num : IMP.parte_logico);
   }
 
-  // ---------- variáveis ----------
   private carregar(n: string, linha: number) {
     const l = this.locais.get(n);
     if (l !== undefined) return this.emit(OP.local_get, ...uleb(l));
@@ -382,7 +360,6 @@ class Funcao {
     throw new NaoCompilavel(`"${n}" não pode ser atribuído aqui`, linha);
   }
 
-  // ---------- expressões ----------
   private condicao(e: Expr) {
     if (this.expr(e) === 'num') this.emit(OP.f64_const, ...f64(0), OP.f64_ne);
   }
@@ -437,7 +414,6 @@ class Funcao {
     }
     if (comp[e.op]) { this.expr(e.esq, 'num'); this.expr(e.dir, 'num'); this.emit(comp[e.op]); return 'bool'; }
     if (e.op === '%') {
-      // Resto com o sinal do divisor, igual à VM: ((a % b) + b) % b, com a % b = a - b·trunc(a/b).
       const a = this.novoLocal(), b = this.novoLocal(), r = this.novoLocal();
       this.expr(e.esq, 'num'); this.emit(OP.local_set, ...uleb(a));
       this.expr(e.dir, 'num'); this.emit(OP.local_tee, ...uleb(b), OP.f64_const, ...f64(0), OP.f64_eq, OP.if, VAZIO);
@@ -509,8 +485,6 @@ class Funcao {
     if (args.length !== k) throw new NaoCompilavel(`${n}() recebe ${k} argumento(s)`, linha);
   }
 }
-
-// ---------- execução ----------
 
 export interface ResultadoWasm {
   saida: string[];

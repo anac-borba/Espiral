@@ -1,5 +1,3 @@
-// Sugestões para nomes digitados errado: "mostar" -> "mostrar".
-
 const semAcento = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 /** Distância de edição com troca de letras vizinhas (Damerau–Levenshtein restrita). */

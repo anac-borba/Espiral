@@ -1,10 +1,3 @@
-// Sessão de depuração da Espiral, no protocolo de depuração do VS Code (Debug Adapter Protocol).
-//
-// A Espiral já grava cada passo da execução (linha, ciclo, função e variáveis visíveis) para a
-// linha do tempo do playground. O depurador aproveita essa gravação: roda o programa inteiro uma
-// vez e depois "reproduz" a execução. Por isso ele também anda para trás no tempo.
-//
-// Esta classe não depende do VS Code: recebe mensagens do protocolo e devolve mensagens por `enviar`.
 import { readFileSync } from 'node:fs';
 import { executar, type Passo, type Resultado } from '../../src/index.ts';
 
@@ -17,7 +10,7 @@ export class SessaoEspiral {
   private caminho = '';
   private resultado: Resultado | null = null;
   private passos: Passo[] = [];
-  private pos = -1; // passo atual; passos.length = depois do fim
+  private pos = -1;
   private saidaMostrada = 0;
   private pontos = new Set<number>();
   private terminou = false;
@@ -117,7 +110,6 @@ export class SessaoEspiral {
   /** Corre até o próximo ponto de parada (ou o anterior, para trás). */
   private continuar(direcao: 1 | -1) {
     for (let i = this.pos + direcao; i >= 0 && i < this.passos.length; i += direcao) {
-      // Cada passo gravado é o começo de uma instrução, então cada volta de um laço para de novo.
       if (this.pontos.has(this.passos[i].linha)) return this.irPara(i, 'breakpoint');
     }
     if (direcao < 0) return this.irPara(0, 'entry');
@@ -134,7 +126,6 @@ export class SessaoEspiral {
     const r = this.resultado;
     if (!r) return;
     this.mostrarSaidaAte(r.saida.length);
-    // Um erro para o depurador na linha dele, como uma exceção; a próxima continuação encerra.
     if (r.erro && !this.erroMostrado) {
       this.erroMostrado = true;
       this.saida('stderr', r.erro.message + '\n');
