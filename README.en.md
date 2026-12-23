@@ -107,7 +107,7 @@ Anything not compiled yet (text stored in variables, lists, objects, cycles, qua
 | primes up to 20,000 | 169 ms | 1.5 ms | 113× |
 | Collatz from 1 to 3,000 | 205 ms | 1.9 ms | 109× |
 
-Measured on Node 22, including compiling and instantiating the module, with timeline recording turned off on the VM. To reproduce: `npm run comparar-wasm`. From the command line: `espiral programa.esp --wasm`.
+Measured on Node 22, including compiling and instantiating the module, with timeline recording turned off on the VM. To reproduce: `npm run comparar-wasm`. From the command line: `espiral programa.esp --wasm`. In the [playground](https://anac-borba.github.io/espiral/), the **WebAssembly ⚡** button runs the program on both and shows the times side by side (on the first run the browser is still compiling, so the gap looks smaller).
 
 ## Tools
 

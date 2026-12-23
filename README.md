@@ -123,7 +123,7 @@ O que ainda não é compilado (textos guardados em variáveis, listas, objetos, 
 | primos até 20.000 | 169 ms | 1,5 ms | 113× |
 | Collatz de 1 a 3.000 | 205 ms | 1,9 ms | 109× |
 
-Medido no Node 22, contando compilar e instanciar o módulo, com a gravação da linha do tempo desligada na VM. Para repetir: `npm run comparar-wasm`. Na linha de comando: `espiral programa.esp --wasm`.
+Medido no Node 22, contando compilar e instanciar o módulo, com a gravação da linha do tempo desligada na VM. Para repetir: `npm run comparar-wasm`. Na linha de comando: `espiral programa.esp --wasm`. No [playground](https://anac-borba.github.io/espiral/), o botão **WebAssembly ⚡** roda o programa nos dois e mostra os tempos lado a lado (na primeira execução o navegador ainda está compilando, então a diferença aparece menor).
 
 ## Ferramentas
 
