@@ -10,6 +10,10 @@ A programming language in Portuguese inspired by **Outer Wilds**. Programs can r
 
 **[Open the playground](https://anac-borba.github.io/Espiral/)** · **[VS Code extension](https://marketplace.visualstudio.com/items?itemName=anac-borba.espiral-linguagem)** (interface in Portuguese)
 
+[![Video preview: the code engraved on a metal spiral, a planet from the example program and dust forming the spiral](docs/filme.gif)](https://anac-borba.github.io/video/espiral.mp4)
+
+**[Watch the full video, with sound (58 s, in Portuguese)](https://anac-borba.github.io/video/espiral.mp4)**
+
 ![The playground running a program: the spiral lights up step by step, the timeline rewinds, and night mode](docs/demo.gif)
 
 ```
