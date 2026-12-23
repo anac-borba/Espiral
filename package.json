@@ -9,6 +9,7 @@
   },
   "scripts": {
     "espiral": "node --disable-warning=ExperimentalWarning --import tsx src/cli.ts",
+    "comparar-wasm": "node --disable-warning=ExperimentalWarning --import tsx scripts/comparar-wasm.ts",
     "test": "node --disable-warning=ExperimentalWarning --import tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
     "build": "esbuild web/app.ts --bundle --minify --format=iife --target=es2020 --loader:.esp=text --outfile=web/app.js",

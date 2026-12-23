@@ -2,6 +2,11 @@
 
 Todas as versões do projeto, da mais nova para a mais antiga.
 
+## 1.1.0 — 22/12/2026
+
+- Compilação da parte numérica para WebAssembly binário, sem bibliotecas, cerca de 110× mais rápida que a VM. O que não é compilado roda na VM.
+- `espiral programa.esp --wasm` e `npm run comparar-wasm`.
+
 ## 1.0.0 — 22/12/2026
 
 Primeira versão estável.

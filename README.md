@@ -111,6 +111,20 @@ código → léxico → parser → árvore sintática → compilador → bytecod
 - **Depurador que volta no tempo**: a cada instrução a VM grava a linha, o ciclo e as variáveis visíveis. No playground, a linha do tempo permite ir e voltar passo a passo, ver as variáveis daquele momento e o resumo de cada ciclo. O playground também tem modo noturno e links que guardam o código na própria URL.
 - **Espiral** ([`src/espiral.ts`](src/espiral.ts)): cada instrução vira um ponto de uma espiral de Arquimedes; cada bloco abre uma espiral menor que gira no sentido contrário. Cada instrução e cada bloco viram pontos e ramos de pó. Ao rodar, os pontos acendem na ordem da execução, e na linha do tempo o ponto da linha atual fica aceso.
 
+## Compilação para WebAssembly
+
+Além da máquina virtual, a parte numérica da linguagem compila direto para **WebAssembly binário** ([`src/wasm.ts`](src/wasm.ts)), sem nenhuma biblioteca: o compilador escreve os bytes do módulo (tipos, importações, funções, memória para os textos de `mostrar`). Funções, recursão, `se`, `enquanto`, `para`, `parar`, `continuar` e as funções de matemática da biblioteca padrão viram código nativo. Os erros da VM (divisão por zero, passo zero, raiz de negativo e laço infinito, por um contador de passos) também são detectados, com a mesma mensagem.
+
+O que ainda não é compilado (textos guardados em variáveis, listas, objetos, ciclos, valores quânticos, sinais) é recusado com o motivo e a linha, e o programa roda na VM. Os testes rodam cada programa nos dois e exigem saída idêntica.
+
+| Programa | VM | WebAssembly | Mais rápido |
+| --- | --- | --- | --- |
+| fib(25) recursivo | 157 ms | 1,4 ms | 112× |
+| primos até 20.000 | 169 ms | 1,5 ms | 113× |
+| Collatz de 1 a 3.000 | 205 ms | 1,9 ms | 109× |
+
+Medido no Node 22, contando compilar e instanciar o módulo, com a gravação da linha do tempo desligada na VM. Para repetir: `npm run comparar-wasm`. Na linha de comando: `espiral programa.esp --wasm`.
+
 ## Ferramentas
 
 - **Verificação de tipos** ([`src/analise.ts`](src/analise.ts)): descobre os tipos sem você precisar declarar e encontra erros antes de rodar, como somar texto com número, chamar um método que não existe, passar o número errado de argumentos, decidir um `se` com um valor quântico ou usar depois do ciclo uma variável que só existia dentro dele.

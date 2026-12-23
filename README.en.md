@@ -95,6 +95,20 @@ code → lexer → parser → syntax tree → compiler → bytecode → virtual 
 - **Time-travel debugger**: at every instruction the VM records the line, the cycle and the visible variables. In the playground, the timeline lets you step back and forth, see the variables at that moment and a summary of each cycle. The playground also has night mode and links that keep the code in the URL itself.
 - **Spiral** ([`src/espiral.ts`](src/espiral.ts)): each statement becomes a point on an Archimedean spiral, and each block opens a smaller spiral turning the other way. Statements and blocks become points and branches of dust. When the program runs, the points light up in execution order, and in the timeline the current line's point stays lit.
 
+## Compiling to WebAssembly
+
+Besides the virtual machine, the numeric part of the language compiles straight to **binary WebAssembly** ([`src/wasm.ts`](src/wasm.ts)), with no libraries: the compiler writes the module bytes itself (types, imports, functions, memory for the text in `mostrar`). Functions, recursion, `se`, `enquanto`, `para`, `parar`, `continuar` and the standard library math functions become native code. The VM's errors (division by zero, zero step, square root of a negative and infinite loops, through a step counter) are detected too, with the same message.
+
+Anything not compiled yet (text stored in variables, lists, objects, cycles, quantum values, signals) is rejected with the reason and line, and the program runs on the VM. The tests run every program on both and require identical output.
+
+| Program | VM | WebAssembly | Faster |
+| --- | --- | --- | --- |
+| recursive fib(25) | 157 ms | 1.4 ms | 112× |
+| primes up to 20,000 | 169 ms | 1.5 ms | 113× |
+| Collatz from 1 to 3,000 | 205 ms | 1.9 ms | 109× |
+
+Measured on Node 22, including compiling and instantiating the module, with timeline recording turned off on the VM. To reproduce: `npm run comparar-wasm`. From the command line: `espiral programa.esp --wasm`.
+
 ## Tools
 
 - **Type checker**: infers types without annotations and catches errors before running, such as adding text to a number or using a variable after the loop it lived in.

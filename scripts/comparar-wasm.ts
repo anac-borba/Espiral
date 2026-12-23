@@ -1,0 +1,26 @@
+// Compara a VM com o WebAssembly nos mesmos programas: npm run comparar-wasm
+import { executar, executarWasm } from '../src/index.ts';
+
+const PROGRAMAS: [string, string][] = [
+  ['fib(25) recursivo', 'func fib(n)\n  se n < 2\n    retornar n\n  fim\n  retornar fib(n - 1) + fib(n - 2)\nfim\nmostrar(fib(25))'],
+  ['primos até 20.000', 'func primo(n)\n  se n < 2\n    retornar 0\n  fim\n  d = 2\n  enquanto d * d <= n\n    se n % d == 0\n      retornar 0\n    fim\n    d += 1\n  fim\n  retornar 1\nfim\nc = 0\npara i de 1 ate 20000\n  c += primo(i)\nfim\nmostrar(c)'],
+  ['Collatz de 1 a 3.000', 'total = 0\npara k de 1 ate 3000\n  n = k\n  enquanto n != 1\n    se n % 2 == 0\n      n = n / 2\n    senao\n      n = 3 * n + 1\n    fim\n    total += 1\n  fim\nfim\nmostrar(total)'],
+];
+
+const melhor = async (f: () => Promise<unknown> | unknown, n = 5) => {
+  let m = Infinity;
+  for (let i = 0; i < n; i++) { const t = performance.now(); await f(); m = Math.min(m, performance.now() - t); }
+  return m;
+};
+
+console.log('| Programa | VM | WebAssembly | Mais rápido |');
+console.log('| --- | --- | --- | --- |');
+for (const [nome, fonte] of PROGRAMAS) {
+  const opc = { gravar: false, maxPassos: 1e9, passosPorCiclo: 1e9 };
+  const vm = executar(fonte, opc);
+  const w = await executarWasm(fonte, { maxPassos: 1e9 });
+  if (vm.erro || !w.compilado || w.erro || w.saida.join() !== vm.saida.join()) throw new Error(`${nome}: resultados diferentes`);
+  const tVm = await melhor(() => executar(fonte, opc), 3);
+  const tW = await melhor(() => executarWasm(fonte, { maxPassos: 1e9 }));
+  console.log(`| ${nome} | ${tVm.toFixed(0)} ms | ${tW.toFixed(1)} ms | ${(tVm / tW).toFixed(0)}× |`);
+}
