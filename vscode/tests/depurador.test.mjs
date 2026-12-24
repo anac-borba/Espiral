@@ -80,3 +80,26 @@ test('passo a passo anda uma instrução e volta', () => {
   pedir('stepBack', { threadId: 1 });
   assert.equal(linha(), 2);
 });
+
+test('espera as respostas do programa antes de começar, e não entra nos arquivos importados', async () => {
+  const msgs = [], perguntas = [], arquivos = { 'viagem.esp': 'importar "mapa.esp"\nnome = perguntar("Quem?")\nmostrar(saudar(nome), falhar())\n', 'mapa.esp': 'func saudar(n)\n  retornar "Oi, " + n\nfim\nfunc falhar()\n  retornar 1 / 0\nfim\n' };
+  const s = new SessaoEspiral((m) => msgs.push(m), (c) => arquivos[c.split(/[\\/]/).pop()], 'pt', async (t) => { perguntas.push(t); return 'Ana'; });
+  let seq = 1;
+  const pedir = (command, args) => { const antes = msgs.length; s.receber({ seq: seq++, type: 'request', command, arguments: args }); return msgs.slice(antes); };
+  pedir('initialize', {});
+  pedir('launch', { programa: 'viagem.esp' });
+  assert.equal(evento(pedir('configurationDone'), 'stopped'), undefined);
+  await new Promise((ok) => setTimeout(ok, 20));
+  assert.deepEqual(perguntas, ['Quem?']);
+  assert.equal(evento(msgs, 'stopped').body.reason, 'entry');
+  const linha = () => resposta(pedir('stackTrace', { threadId: 1 })).body.stackFrames[0].line;
+  assert.equal(linha(), 1);
+  pedir('next', { threadId: 1 });
+  pedir('next', { threadId: 1 });
+  assert.equal(linha(), 3);
+  const fim = pedir('continue', { threadId: 1 });
+  assert.equal(evento(fim, 'stopped').body.reason, 'exception');
+  assert.equal(linha(), 3);
+  assert.match(msgs.filter((m) => m.event === 'output').map((m) => m.body.output).join(''), /Quem\? Ana[^]*linha 5 de mapa\.esp: divisão por zero/);
+  assert.ok(evento(pedir('continue', { threadId: 1 }), 'terminated'));
+});

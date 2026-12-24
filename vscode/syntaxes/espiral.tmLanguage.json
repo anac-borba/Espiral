@@ -24,7 +24,7 @@
     "tempo": { "match": "\\b(ciclo|lembrar|supernova|escapar)\\b", "name": "keyword.control.time.espiral" },
     "quantico": { "match": "\\b(qu(a|â)ntico|observar)\\b", "name": "keyword.other.quantum.espiral" },
     "sinais": { "match": "\\b(emitir|sintonizar|transmitir)\\b", "name": "keyword.other.signal.espiral" },
-    "controle": { "match": "\\b(se|sen(a|ã)o|enquanto|para|em|de|at(e|é)|passo|retornar|parar|continuar|tentar|capturar|fim)\\b", "name": "keyword.control.espiral" },
+    "controle": { "match": "\\b(se|sen(a|ã)o|enquanto|para|em|de|at(e|é)|passo|retornar|parar|continuar|tentar|capturar|importar|fim)\\b", "name": "keyword.control.espiral" },
     "constantes": { "match": "\\b(verdadeiro|falso|nulo)\\b", "name": "constant.language.espiral" },
     "funcao": {
       "match": "\\b(func)\\s+([\\p{L}_][\\p{L}\\d_]*)?",

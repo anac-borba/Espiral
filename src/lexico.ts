@@ -16,7 +16,7 @@ export const PALAVRAS = new Set([
   'se', 'senao', 'fim', 'enquanto', 'para', 'em', 'de', 'ate', 'passo', 'func', 'retornar',
   'parar', 'continuar', 'ciclo', 'supernova', 'escapar', 'lembrar', 'quantico', 'observar',
   'e', 'ou', 'nao', 'verdadeiro', 'falso', 'nulo', 'emitir', 'sintonizar', 'transmitir',
-  'tentar', 'capturar',
+  'tentar', 'capturar', 'importar',
 ]);
 const ACENTOS: Record<string, string> = { 'senão': 'senao', 'até': 'ate', 'não': 'nao', 'quântico': 'quantico' };
 

@@ -32,6 +32,15 @@ h1{margin:0;font-size:clamp(38px,4.2vw,54px);font-weight:600;letter-spacing:-.03
 #rodar:hover{opacity:.88}#rodar:active{transform:scale(.97)}
 #compartilhar{all:unset;cursor:pointer;font-size:13px;color:var(--suave)}
 #compartilhar:hover{color:var(--texto)}
+.abas{display:flex;gap:14px;margin-right:10px;align-items:center;min-width:0;overflow-x:auto;white-space:nowrap}
+.abas button{all:unset;cursor:pointer;color:var(--suave)}
+.abas button:hover,.abas button.ativa,.abas button:focus-visible{color:var(--texto)}
+.abas button.ativa{font-weight:600}
+#compartilhar,#wasm,#rodar{flex:none}
+#pergunta{display:flex;gap:10px;align-items:baseline;margin-top:2px;color:var(--texto)}
+#pergunta input{flex:1;min-width:0;font:inherit;color:var(--texto);background:transparent;border:0;border-bottom:1px solid var(--k);outline:none;padding:0 2px}
+#pergunta button{all:unset;cursor:pointer;color:var(--k);font-weight:600}
+#pergunta button:focus-visible{text-decoration:underline}
 #wasm{all:unset;cursor:pointer;font-size:13px;color:var(--suave);margin-left:14px}#wasm:hover{color:var(--texto)}#wasm[hidden]{display:none}
 .area{position:relative;height:340px;overflow:auto}
 .area pre,.area textarea{margin:0;padding:18px 22px;font:14px/1.9 'JetBrains Mono',ui-monospace,monospace;white-space:pre;tab-size:2;border:0;min-height:100%;width:100%}
@@ -89,7 +98,7 @@ h1{margin:0;font-size:clamp(38px,4.2vw,54px);font-weight:600;letter-spacing:-.03
 #ciclos .vals{color:var(--suave);font-family:'JetBrains Mono',monospace;font-size:12.5px}
 #bytecode{margin:0;font:12px/1.6 'JetBrains Mono',monospace;color:var(--suave)}
 body.exp .det-abas,body.exp #det{display:none}
-@media (max-width:900px){nav{padding:20px 22px;gap:18px}main{grid-template-columns:1fr;padding:16px 22px 80px;gap:12px}#diario{position:static;width:auto;margin-top:12px}.palco{height:360px;order:-1}}
+@media (max-width:900px){nav{padding:20px 22px;gap:18px}main{grid-template-columns:1fr;padding:16px 22px 80px;gap:12px}.ed .topo{flex-wrap:wrap}.abas{width:100%;margin:0}#wasm{margin-left:0}#diario{position:static;width:auto;margin-top:12px}.palco{height:360px;order:-1}}
 </style>
 </head>
 <body>
@@ -113,7 +122,7 @@ body.exp .det-abas,body.exp #det{display:none}
       <button id="m-dica" class="link">Ver dica</button><code id="m-dica-txt" hidden></code>
     </div>
     <div class="ed">
-      <div class="topo"><span id="nome">exemplo.esp</span><button id="compartilhar">Copiar link</button><button id="wasm" title="Compila para WebAssembly e compara o tempo com a máquina virtual">WebAssembly ⚡</button><button id="rodar">Rodar ▸</button></div>
+      <div class="topo"><div class="abas" id="abas"></div><button id="compartilhar">Copiar link</button><button id="wasm" title="Compila para WebAssembly e compara o tempo com a máquina virtual">WebAssembly ⚡</button><button id="rodar">Rodar ▸</button></div>
       <div class="area"><pre id="realce" aria-hidden="true"></pre><textarea id="codigo" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Código"></textarea></div>
       <div id="saida"></div>
       <div class="det-abas" id="det-abas"><button data-p="tempo">Linha do tempo</button><button data-p="ciclos">Ciclos</button><button data-p="bytecode">Bytecode</button></div>

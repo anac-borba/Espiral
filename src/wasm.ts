@@ -104,6 +104,7 @@ class Gerador {
 
   constructor(private programa: Programa) {
     for (const s of programa.corpo) {
+      if (s.tipo === 'importar') throw new NaoCompilavel('"importar" ainda não é compilado para WebAssembly', s.linha);
       if (s.tipo === 'funcDecl') {
         const f = s.funcao;
         if (!f.nome) throw new NaoCompilavel('função sem nome', s.linha);

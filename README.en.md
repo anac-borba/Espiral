@@ -71,6 +71,19 @@ fim
 
 The name after `capturar` is optional. `supernova` and `escapar` are not errors and pass straight through the block. The total step limit and the "silence in the solar system" deadlock always end the program.
 
+### Multiple files and questions
+
+`importar` (import) runs another file once and brings in the functions and variables created in it. `perguntar` (ask) shows a question and returns the answer as text.
+
+```
+importar "planetas.esp"
+
+nome = perguntar("Quem está na nave?")            # who is on the ship?
+mostrar("Boa viagem, {nome}! São {tamanho(planetas)} planetas.")
+```
+
+The path is relative to the importing file, and `importar` must stay outside blocks and functions. Only what the file creates outside blocks comes in, and what it imported itself is not passed along. In the playground, the **+** button creates another file.
+
 ### Everything else
 
 Blocks end in `fim`, as in Lua, and keywords are in Portuguese, with or without accents (`senão` or `senao`).
@@ -117,7 +130,7 @@ code → lexer → parser → syntax tree → compiler → bytecode → virtual 
 
 Besides the virtual machine, the numeric part of the language compiles straight to **binary WebAssembly** ([`src/wasm.ts`](src/wasm.ts)), with no libraries: the compiler writes the module bytes itself (types, imports, functions, memory for the text in `mostrar`). Functions, recursion, `se`, `enquanto`, `para`, `parar`, `continuar` and the standard library math functions become native code. The VM's errors (division by zero, zero step, square root of a negative and infinite loops, through a step counter) are detected too, with the same message.
 
-Anything not compiled yet (text stored in variables, lists, objects, cycles, quantum values, signals, `tentar`) is rejected with the reason and line, and the program runs on the VM. The tests run every program on both and require identical output.
+Anything not compiled yet (text stored in variables, lists, objects, cycles, quantum values, signals, `tentar`, `importar`, `perguntar`) is rejected with the reason and line, and the program runs on the VM. The tests run every program on both and require identical output.
 
 | Program | VM | WebAssembly | Faster |
 | --- | --- | --- | --- |
@@ -146,7 +159,7 @@ npm run espiral -- exemplos/sinais.esp --en       # errors in English
 npm run build && python3 -m http.server -d web 8000   # playground at http://localhost:8000
 ```
 
-Examples in [`exemplos/`](exemplos): solar system (time loop), quantum moon (superposition), translator (functions and strings), Fibonacci (recursion with memory) and tentar (error handling).
+Examples in [`exemplos/`](exemplos): solar system (time loop), quantum moon (superposition), translator (functions and strings), Fibonacci (recursion with memory), tentar (error handling) and viagem (two files and questions).
 
 ## Technical decisions
 

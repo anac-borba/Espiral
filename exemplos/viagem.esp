@@ -1,0 +1,20 @@
+# Planeja uma viagem com o mapa de outro arquivo e as respostas de quem viaja.
+
+importar "planetas.esp"
+
+nome = perguntar("Quem está na nave?")
+lembrar velocidade = 0
+
+# O ciclo repete a pergunta até a resposta ser um número maior que zero.
+ciclo ate velocidade > 0
+  tentar
+    velocidade = numero(perguntar("Velocidade da nave (km/h)?"))
+  capturar
+    mostrar("Isso não é um número. Tente de novo.")
+  fim
+fim
+
+mostrar("Boa viagem, {nome}!")
+para planeta em planetas
+  mostrar("{planeta.nome}: {horas_ate(planeta, velocidade)} h")
+fim

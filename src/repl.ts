@@ -1,7 +1,10 @@
 import { createInterface } from 'node:readline';
-import { Compilador } from './compilador.ts';
+import { join } from 'node:path';
+import { leitorDeDisco } from './arquivos.ts';
 import { ErroEspiral } from './erros.ts';
+import { ligar } from './modulos.ts';
 import { Parser } from './parser.ts';
+import { perguntarNoTerminal } from './perguntar.ts';
 import { VM } from './vm.ts';
 
 /** Quantos blocos ficam abertos no texto (para saber se o usuário ainda está digitando um bloco). */
@@ -31,8 +34,16 @@ export function prepararEntrada(fonte: string): string {
 }
 
 export function iniciarRepl() {
-  const vm = new VM({ gravar: false, semente: Date.now() % 100000 });
-  let mostradas = 0, buffer = '';
+  const vm = new VM({ gravar: false, semente: Date.now() % 100000, aoEscrever: (l) => console.log(l), perguntar });
+  const ler = leitorDeDisco(join(process.cwd(), 'terminal'));
+  let buffer = '';
+  /** O terminal interativo já escuta o teclado: ele solta a entrada enquanto a pergunta espera. */
+  function perguntar(texto: string): string | null {
+    if (!process.stdin.isTTY) return null;
+    process.stdin.pause();
+    process.stdin.setRawMode(false);
+    try { return perguntarNoTerminal(texto); } finally { process.stdin.setRawMode(true); process.stdin.resume(); }
+  }
   const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: '◌ ' });
   console.log('Espiral · terminal interativo. Digite código, "sair" para terminar.\n');
   rl.prompt();
@@ -41,12 +52,11 @@ export function iniciarRepl() {
     buffer += (buffer ? '\n' : '') + linha;
     if (blocosAbertos(buffer) > 0) { rl.setPrompt('… '); rl.prompt(); return; }
     try {
-      vm.executar(Compilador.compilar(Parser.analisar(prepararEntrada(buffer))));
+      vm.executar(ligar(prepararEntrada(buffer), { ler }).proto);
     } catch (e) {
       if (e instanceof ErroEspiral) console.log(`\x1b[31m${e.message}\x1b[0m`);
       else throw e;
     }
-    for (; mostradas < vm.saida.length; mostradas++) console.log(vm.saida[mostradas]);
     buffer = '';
     rl.setPrompt('◌ ');
     rl.prompt();

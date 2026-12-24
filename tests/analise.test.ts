@@ -1,12 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { leitorDeDisco } from '../src/arquivos.ts';
 import { completar, definicao, dica, simbolos, verificar } from '../src/analise.ts';
 
+const origem = (f: string) => ({ arquivo: resolve('exemplos', f), ler: leitorDeDisco(resolve('exemplos', f)) });
 const msgs = (c: string) => verificar(c).map((d) => `${d.linha}: ${d.mensagem}`);
 
 test('os exemplos não têm nenhum aviso', () => {
-  for (const f of readdirSync('exemplos')) assert.deepEqual(verificar(readFileSync(`exemplos/${f}`, 'utf8')), [], f);
+  for (const f of readdirSync('exemplos')) assert.deepEqual(verificar(readFileSync(`exemplos/${f}`, 'utf8'), origem(f)), [], f);
 });
 
 test('erros de tipo encontrados antes de rodar', () => {
