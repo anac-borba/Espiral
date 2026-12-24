@@ -7,8 +7,8 @@
   ],
   "surroundingPairs": [["(", ")"], ["[", "]"], ["{", "}"], ["\"", "\""]],
   "indentationRules": {
-    "increaseIndentPattern": "^\\s*(se|enquanto|para|ciclo|sen(a|ã)o)\\b.*$|^.*\\bfunc\\b(?!.*=>).*$",
-    "decreaseIndentPattern": "^\\s*(fim|sen(a|ã)o)\\b"
+    "increaseIndentPattern": "^\\s*(se|enquanto|para|ciclo|sen(a|ã)o|tentar|capturar)\\b.*$|^.*\\bfunc\\b(?!.*=>).*$",
+    "decreaseIndentPattern": "^\\s*(fim|sen(a|ã)o|capturar)\\b"
   },
   "wordPattern": "[\\p{L}_][\\p{L}\\d_]*"
 }

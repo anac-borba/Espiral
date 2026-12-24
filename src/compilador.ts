@@ -19,7 +19,7 @@ export interface Proto {
   protos: Proto[];
 }
 
-type Laco = { tipo: 'enquanto' | 'paraEm' | 'paraIntervalo'; quebras: number[]; continuacoes: number[] };
+type Laco = { tipo: 'enquanto' | 'paraEm' | 'paraIntervalo'; quebras: number[]; continuacoes: number[]; tentativas: number };
 
 /**
  * Compila a árvore sintática para bytecode de uma máquina de pilha.
@@ -29,6 +29,7 @@ export class Compilador {
   private proto: Proto;
   private lacos: Laco[] = [];
   private ciclos = 0;
+  private tentativas = 0;
   private dentroDeFuncao: boolean;
   private temporarios = 0;
 
@@ -152,6 +153,20 @@ export class Compilador {
         this.proto.codigo[entrar].b = sair;
         return;
       }
+      case 'tentar': {
+        const tentar = this.emitir('TENTAR', 0, undefined, s.linha);
+        this.tentativas++;
+        this.instrucoes(s.corpo);
+        this.tentativas--;
+        this.emitir('FIM_TENTAR', undefined, undefined, s.linha);
+        const saida = this.emitir('PULAR', 0, undefined, s.linha);
+        this.remendar(tentar);
+        if (s.nome) this.emitir('ATRIBUIR', s.nome, undefined, s.linha);
+        else this.emitir('DESCARTAR', undefined, undefined, s.linha);
+        this.instrucoes(s.captura);
+        this.remendar(saida);
+        return;
+      }
       case 'supernova':
         if (!this.ciclos) this.erro('"supernova" só pode ser usada dentro de um "ciclo"', s.linha);
         this.emitir('SUPERNOVA', undefined, undefined, s.linha);
@@ -163,6 +178,7 @@ export class Compilador {
       case 'parar': case 'continuar': {
         const laco = this.lacos[this.lacos.length - 1];
         if (!laco) this.erro(`"${s.tipo}" só pode ser usado dentro de "enquanto" ou "para"`, s.linha);
+        for (let i = laco.tentativas; i < this.tentativas; i++) this.emitir('FIM_TENTAR', undefined, undefined, s.linha);
         if (s.tipo === 'parar') {
           if (laco.tipo === 'paraEm') this.emitir('DESCARTAR', undefined, undefined, s.linha);
           laco.quebras.push(this.emitir('PULAR', 0, undefined, s.linha));
@@ -192,7 +208,7 @@ export class Compilador {
   }
 
   private abrirLaco(tipo: Laco['tipo']): Laco {
-    const l: Laco = { tipo, quebras: [], continuacoes: [] };
+    const l: Laco = { tipo, quebras: [], continuacoes: [], tentativas: this.tentativas };
     this.lacos.push(l);
     return l;
   }

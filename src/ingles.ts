@@ -9,6 +9,7 @@ const CONTEXTOS: Record<string, string> = {
   'como parâmetro': 'as a parameter',
   'depois de "lembrar"': 'after "lembrar"',
   'depois de "para"': 'after "para"',
+  'depois de "capturar"': 'after "capturar"',
   'depois do ponto': 'after the dot',
   'entre a frequência e o valor de "emitir"': 'between the frequency and the value of "emitir"',
   'no "para ... de ... ate ..."': 'in "para ... de ... ate ..."',
@@ -28,7 +29,10 @@ const tipo = (t: string): string => {
 const encontrado = (t: string): string =>
   ({ 'fim da linha': 'the end of the line', 'fim do arquivo': 'the end of the file', 'um texto': 'a text' })[t] ?? t;
 
-const contexto = (c: string): string => CONTEXTOS[c] ?? c;
+const contexto = (c: string): string => {
+  const tentar = /^no "tentar" da linha (\d+)$/.exec(c);
+  return tentar ? `in the "tentar" on line ${tentar[1]}` : CONTEXTOS[c] ?? c;
+};
 
 const plural = (n: string, palavra: string) => `${n} ${palavra}${n === '1' ? '' : 's'}`;
 
@@ -93,11 +97,12 @@ const REGRAS: Regra[] = [
   [/^intervalo grande demais$/, () => 'range too large'],
   [/^raiz\(\) de número negativo$/, () => 'raiz() of a negative number'],
   [/^(chaves|valores|tem_campo)\(\) espera um objeto$/, (f) => `${f}() expects an object`],
-  [/^esperava "(.*)" (.+), mas encontrei (.*)$/, (v, c, e) => `expected "${v}" ${contexto(c)}, but found ${encontrado(e)}`],
+  [/^esperava "(.*?)" (.+), mas encontrei (.*)$/, (v, c, e) => `expected "${v}" ${contexto(c)}, but found ${encontrado(e)}`],
   [/^esperava um nome (.+), mas encontrei (.*)$/, (c, e) => `expected a name ${contexto(c)}, but found ${encontrado(e)}`],
   [/^esperava o fim da linha, mas encontrei (.*)$/, (e) => `expected the end of the line, but found ${encontrado(e)}`],
   [/^o bloco aberto na linha (\S+) não foi fechado com "fim"$/, (l) => `the block opened on line ${l} was not closed with "fim"`],
   [/^"senao" sem um "se" antes$/, () => '"senao" without a "se" before it'],
+  [/^"capturar" sem um "tentar" antes$/, () => '"capturar" without a "tentar" before it'],
   [/^"fim" sem um bloco aberto$/, () => '"fim" without an open block'],
   [/^só dá para atribuir a um nome, a um campo ou a uma posição de lista$/, () => 'you can only assign to a name, a field or a list position'],
   [/^depois de "para nome" use "em lista" ou "de início ate fim"$/, () => 'after "para name" use "em list" or "de start ate end"'],

@@ -57,6 +57,20 @@ onde = observar lua                # picks one possibility, for good
 
 Operations on quantum values happen across all combinations at once. `observar` (observe) collapses the superposition, and if the target is a variable, the variable changes too. A quantum value **cannot decide a path** (`se`, `enquanto`, `para`) without being observed first: the program reports an error. Random picks use a seed, so the same seed reproduces exactly the same run.
 
+### Errors
+
+`tentar` (try) runs a block and, if something goes wrong, continues in `capturar` (catch) instead of ending the program.
+
+```
+tentar
+  distancia = numero("estática")
+capturar erro
+  mostrar("Linha {erro.linha}: {erro.mensagem}")   # line and message
+fim
+```
+
+The name after `capturar` is optional. `supernova` and `escapar` are not errors and pass straight through the block. The total step limit and the "silence in the solar system" deadlock always end the program.
+
 ### Everything else
 
 Blocks end in `fim`, as in Lua, and keywords are in Portuguese, with or without accents (`senão` or `senao`).
@@ -103,7 +117,7 @@ code → lexer → parser → syntax tree → compiler → bytecode → virtual 
 
 Besides the virtual machine, the numeric part of the language compiles straight to **binary WebAssembly** ([`src/wasm.ts`](src/wasm.ts)), with no libraries: the compiler writes the module bytes itself (types, imports, functions, memory for the text in `mostrar`). Functions, recursion, `se`, `enquanto`, `para`, `parar`, `continuar` and the standard library math functions become native code. The VM's errors (division by zero, zero step, square root of a negative and infinite loops, through a step counter) are detected too, with the same message.
 
-Anything not compiled yet (text stored in variables, lists, objects, cycles, quantum values, signals) is rejected with the reason and line, and the program runs on the VM. The tests run every program on both and require identical output.
+Anything not compiled yet (text stored in variables, lists, objects, cycles, quantum values, signals, `tentar`) is rejected with the reason and line, and the program runs on the VM. The tests run every program on both and require identical output.
 
 | Program | VM | WebAssembly | Faster |
 | --- | --- | --- | --- |
@@ -132,7 +146,7 @@ npm run espiral -- exemplos/sinais.esp --en       # errors in English
 npm run build && python3 -m http.server -d web 8000   # playground at http://localhost:8000
 ```
 
-Examples in [`exemplos/`](exemplos): solar system (time loop), quantum moon (superposition), translator (functions and strings) and Fibonacci (recursion with memory).
+Examples in [`exemplos/`](exemplos): solar system (time loop), quantum moon (superposition), translator (functions and strings), Fibonacci (recursion with memory) and tentar (error handling).
 
 ## Technical decisions
 

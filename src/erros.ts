@@ -8,6 +8,8 @@ export class ErroEspiral extends Error {
     public readonly tipo: TipoErro,
     public readonly mensagemCurta: string,
     public readonly linha: number,
+    /** Encerra o programa mesmo dentro de um `tentar`. */
+    public readonly fatal = false,
   ) {
     super(`${tipo === 'sintaxe' ? 'Erro de sintaxe' : 'Erro'} na linha ${linha}: ${mensagemCurta}`);
     this.name = 'ErroEspiral';

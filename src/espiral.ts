@@ -25,6 +25,7 @@ function temQuantico(e: Expr | null | undefined): boolean {
 function classificar(s: Instr): { tipo: TipoNo; filhos: Instr[][] } {
   switch (s.tipo) {
     case 'se': return { tipo: 'decisao', filhos: [...s.ramos.map((r) => r.corpo), ...(s.senao ? [s.senao] : [])] };
+    case 'tentar': return { tipo: 'decisao', filhos: [s.corpo, s.captura] };
     case 'enquanto': case 'paraEm': case 'paraIntervalo': return { tipo: 'laco', filhos: [s.corpo] };
     case 'ciclo': return { tipo: 'ciclo', filhos: [s.corpo] };
     case 'funcDecl': return { tipo: 'funcao', filhos: [s.funcao.corpo] };

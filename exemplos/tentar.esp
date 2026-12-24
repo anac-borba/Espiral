@@ -1,0 +1,31 @@
+# Um computador de bordo que lê sinais ruins sem perder a viagem.
+
+leituras = ["120", "88,5", "estática", "0", "240"]
+aproveitadas = []
+
+para leitura em leituras
+  tentar
+    distancia = numero(leitura)
+    aproveitadas.adicionar(1000 / distancia)
+  capturar erro
+    mostrar("Leitura {leitura} descartada: {erro.mensagem} (linha {erro.linha})")
+  fim
+fim
+
+mostrar("{tamanho(aproveitadas)} de {tamanho(leituras)} leituras aproveitadas")
+
+# O ciclo recomeça a cada falha. O que foi lembrado sobrevive.
+lembrar tentativa = 0
+
+ciclo
+  tentativa += 1
+  tentar
+    potencia_do_motor = 100 / (3 - tentativa)
+    se tentativa < 3
+      supernova
+    fim
+  capturar
+    mostrar("O motor falhou na tentativa {tentativa}. Hora de pousar.")
+    escapar
+  fim
+fim

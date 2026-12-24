@@ -1,6 +1,7 @@
 import { tokenizar, type Token } from './lexico.ts';
 
-const ABRE_BLOCO = new Set(['se', 'enquanto', 'para', 'ciclo']);
+const ABRE_BLOCO = new Set(['se', 'enquanto', 'para', 'ciclo', 'tentar']);
+const DIVIDE_BLOCO = new Set(['senao', 'capturar']);
 const SEM_ESPACO_ANTES = new Set([')', ']', '}', ',', '.', ':']);
 const SEM_ESPACO_DEPOIS = new Set(['(', '[', '{', '.']);
 
@@ -56,7 +57,7 @@ export function formatar(fonte: string): string {
     let corpo = limpo;
     if (tokens) {
       const primeiro = tokens[0];
-      const fechaAntes = primeiro?.tipo === 'palavra' && (primeiro.valor === 'fim' || primeiro.valor === 'senao');
+      const fechaAntes = primeiro?.tipo === 'palavra' && (primeiro.valor === 'fim' || DIVIDE_BLOCO.has(primeiro.valor));
       const fechaColchete = primeiro?.tipo === 'simbolo' && [')', ']', '}'].includes(primeiro.valor);
       if (fechaAntes) recuo = Math.max(0, nivel - 1);
       if (fechaColchete && colchetes > 0) recuo = nivel;
@@ -65,7 +66,7 @@ export function formatar(fonte: string): string {
         if (t.tipo === 'palavra' && t.valor === 'func' && !tokens!.slice(i).some((x) => x.valor === '=>')) abre++;
       });
       const fecha = tokens.filter((t) => t.tipo === 'palavra' && t.valor === 'fim').length;
-      if (!(primeiro?.tipo === 'palavra' && primeiro.valor === 'senao')) nivel = Math.max(0, nivel + abre - fecha);
+      if (!(primeiro?.tipo === 'palavra' && DIVIDE_BLOCO.has(primeiro.valor))) nivel = Math.max(0, nivel + abre - fecha);
       for (const t of tokens) {
         if (t.tipo === 'simbolo' && ['(', '[', '{'].includes(t.valor)) colchetes++;
         if (t.tipo === 'simbolo' && [')', ']', '}'].includes(t.valor)) colchetes = Math.max(0, colchetes - 1);
