@@ -24,22 +24,30 @@ const codigo = $<HTMLTextAreaElement>('codigo'), realce = $('realce'), saida = $
 const ceu = $<HTMLCanvasElement>('ceu'), g = ceu.getContext('2d')!;
 
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-function colorir(fonte: string): string {
-  return fonte.replace(/(#[^\n]*)|("(?:[^"\\\n]|\\.)*"?)|(\b\d+(?:\.\d+)?\b)|([\p{L}_][\p{L}\p{N}_]*)(\s*\()?|([^#"\p{L}\d_]+)/gu,
-    (m, com, str, num, nome, par, resto) => {
-      if (com) return `<span class="c">${esc(com)}</span>`;
-      if (str) return `<span class="s">${esc(str)}</span>`;
-      if (num) return `<span class="n">${num}</span>`;
-      if (nome) {
-        const base = nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-        if (PALAVRAS.has(base)) return `<span class="k">${nome}</span>${par ?? ''}`;
-        return par ? `<span class="f">${nome}</span>${par}` : nome;
-      }
-      return esc(resto ?? m);
-    }) + '\n';
+/** Pedaços do código com a classe de cor de cada um, montados como nós de texto para o código nunca virar HTML. */
+function colorir(fonte: string): (Node | string)[] {
+  const nos: (Node | string)[] = [];
+  const cor = (classe: string, texto: string) => {
+    const s = document.createElement('span');
+    s.className = classe; s.textContent = texto;
+    nos.push(s);
+  };
+  for (const [m, com, str, num, nome, par] of fonte.matchAll(/(#[^\n]*)|("(?:[^"\\\n]|\\.)*"?)|(\b\d+(?:\.\d+)?\b)|([\p{L}_][\p{L}\p{N}_]*)(\s*\()?|[^#"\p{L}\d_]+|[^]/gu)) {
+    if (com) cor('c', com);
+    else if (str) cor('s', str);
+    else if (num) cor('n', num);
+    else if (nome) {
+      if (PALAVRAS.has(nome.normalize('NFD').replace(/[\u0300-\u036f]/g, ''))) cor('k', nome);
+      else if (par) cor('f', nome);
+      else nos.push(nome);
+      if (par) nos.push(par);
+    } else nos.push(m);
+  }
+  nos.push('\n');
+  return nos;
 }
 function atualizarRealce() {
-  realce.innerHTML = colorir(codigo.value);
+  realce.replaceChildren(...colorir(codigo.value));
   codigo.style.height = '0';
   codigo.style.height = codigo.scrollHeight + 'px';
 }
