@@ -1,27 +1,32 @@
 import type { Expr, Instr, Programa } from './ast.ts';
+import { ErroEspiral } from './erros.ts';
 import { formatarNumero } from './valores.ts';
-
-type Tipo = 'num' | 'bool';
-type FuncDecl = Extract<Expr, { tipo: 'funcao' }>;
+import {
+  BOOL, conferirCriacao, corpoCurto, Inferencia, NaoCompilavel, nomeDoTipo, nomesAtribuidos, NUM, TEXTO, type FuncaoExpr, type Tipo,
+} from './wasm-tipos.ts';
 
 export type Compilacao =
   | { ok: true; bytes: Uint8Array }
   | { ok: false; motivo: string; linha: number };
 
-class NaoCompilavel extends Error {
-  constructor(public motivo: string, public linha: number) {
-    super(motivo);
-  }
-}
+type Lista = Extract<Tipo, { k: 'lista' }>;
 
-const T_I32 = 0x7f, T_F64 = 0x7c;
+const T_I32 = 0x7f, T_F64 = 0x7c, T_TEXTO = 0x6f, T_REF_NULA = 0x63;
 const OP = {
   unreachable: 0x00, block: 0x02, loop: 0x03, if: 0x04, else: 0x05, end: 0x0b, br: 0x0c, br_if: 0x0d, return: 0x0f,
   call: 0x10, drop: 0x1a, local_get: 0x20, local_set: 0x21, local_tee: 0x22, global_get: 0x23, global_set: 0x24,
-  i32_const: 0x41, f64_const: 0x44, i32_eqz: 0x45, i32_eq: 0x46, i32_ne: 0x47,
+  i32_const: 0x41, f64_const: 0x44, i32_eqz: 0x45, i32_eq: 0x46, i32_ne: 0x47, i32_lt_s: 0x48, i32_lt_u: 0x49, i32_gt_s: 0x4a, i32_ge_s: 0x4e,
   f64_eq: 0x61, f64_ne: 0x62, f64_lt: 0x63, f64_gt: 0x64, f64_le: 0x65, f64_ge: 0x66,
-  f64_abs: 0x99, f64_neg: 0x9a, f64_ceil: 0x9b, f64_floor: 0x9c, f64_trunc: 0x9d, f64_sqrt: 0x9f,
-  f64_add: 0xa0, f64_sub: 0xa1, f64_mul: 0xa2, f64_div: 0xa3, f64_min: 0xa4, f64_max: 0xa5,
+  i32_add: 0x6a, i32_sub: 0x6b, i32_mul: 0x6c, i32_rem_s: 0x6f, i32_and: 0x71, i32_xor: 0x73,
+  f64_abs: 0x99, f64_neg: 0x9a, f64_ceil: 0x9b, f64_floor: 0x9c, f64_sqrt: 0x9f,
+  f64_add: 0xa0, f64_sub: 0xa1, f64_mul: 0xa2, f64_div: 0xa3, f64_min: 0xa4, f64_max: 0xa5, f64_de_i32: 0xb7,
+  ref_null: 0xd0, ref_eq: 0xd3,
+};
+/** Instruções com prefixo: a conversão saturada e as de listas, que vivem na memória com coletor de lixo do WebAssembly. */
+const I32_DE_F64 = [0xfc, 0x02];
+const GC = {
+  struct_new: [0xfb, 0x00], struct_get: [0xfb, 0x02], struct_set: [0xfb, 0x05], array_new_default: [0xfb, 0x07], array_new_fixed: [0xfb, 0x08],
+  array_get: [0xfb, 0x0b], array_set: [0xfb, 0x0e], array_len: [0xfb, 0x0f], array_copy: [0xfb, 0x11],
 };
 const VAZIO = 0x40;
 
@@ -49,32 +54,35 @@ const nome = (s: string) => { const u = [...new TextEncoder().encode(s)]; return
 const vetor = (itens: number[][]) => [...uleb(itens.length), ...itens.flat()];
 const secao = (id: number, conteudo: number[]) => [id, ...uleb(conteudo.length), ...conteudo];
 
-const IMPORTS = [
-  { nome: 'parte_num', params: [T_F64], res: [] as number[] },
-  { nome: 'parte_logico', params: [T_I32], res: [] },
-  { nome: 'parte_texto', params: [T_I32, T_I32], res: [] },
-  { nome: 'fim_linha', params: [], res: [] },
-  { nome: 'erro', params: [T_I32], res: [] },
-  { nome: 'potencia', params: [T_F64, T_F64], res: [T_F64] },
-  { nome: 'arredondar', params: [T_F64, T_F64], res: [T_F64] },
-];
-const IMP = Object.fromEntries(IMPORTS.map((f, i) => [f.nome, i])) as Record<string, number>;
+/** Funções que o módulo pede a quem o roda. Textos são valores do JavaScript, guardados por referência. */
+const N = T_F64, I = T_I32, X = T_TEXTO;
+const IMPORTS = {
+  mostrar: [[X], []], erro: [[I, I], []], erro_posicao: [[N, I, I], []],
+  potencia: [[N, N], [N]], arredondar: [[N, N], [N]], resto: [[N, N], [N]],
+  constante: [[I, I], [X]], de_num: [[N], [X]], de_logico: [[I], [X]], citar: [[X], [X]], juntar: [[X, X], [X]],
+  igual: [[X, X], [I]], comparar: [[X, X], [I]], tamanho: [[X], [I]], letra: [[X, N, I], [X]], para_num: [[X, I], [N]], formatar_num: [[N, N], [X]],
+  repetir_livre: [[X, N], [X]], repetir: [[X, N, I], [X]], maiusculas: [[X], [X]], minusculas: [[X], [X]], aparar: [[X], [X]],
+  contem: [[X, X], [I]], comeca_com: [[X, X], [I]], termina_com: [[X, X], [I]], posicao: [[X, X], [N]], trocar: [[X, X, X], [X]],
+  fatiar: [[X, N, N], [X]], dividir: [[X, X], [I]], pedaco: [[I], [X]],
+  chave_num: [[N], []], chave_texto: [[X], []], ordenar: [[], []], ordem: [[I], [I]],
+} satisfies Record<string, [number[], number[]]>;
+type Importada = keyof typeof IMPORTS;
+const NOMES_IMPORTS = Object.keys(IMPORTS) as Importada[];
+const IMP = Object.fromEntries(NOMES_IMPORTS.map((n, i) => [n, i])) as Record<Importada, number>;
 
+const ERRO = { passos: 1, divisao: 2, passoZero: 3, raiz: 4, listaVazia: 5, intervalo: 6, minimo: 7, maximo: 8, soma: 9, media: 10 };
 export const ERROS: Record<number, (maxPassos: number) => string> = {
   1: (m) => `o programa passou de ${m.toLocaleString('pt-BR')} passos; talvez haja um laço infinito`,
   2: () => 'divisão por zero',
   3: () => 'o passo do "para" não pode ser zero',
   4: () => 'raiz() de número negativo',
+  5: () => 'a lista está vazia',
+  6: () => 'intervalo grande demais',
+  7: () => 'minimo() precisa de pelo menos um número',
+  8: () => 'maximo() precisa de pelo menos um número',
+  9: () => 'soma() precisa de pelo menos um número',
+  10: () => 'media() precisa de pelo menos um número',
 };
-
-function nomesAtribuidos(corpo: Instr[], dest: Set<string>) {
-  for (const s of corpo) {
-    if (s.tipo === 'atribuir' && s.alvo.tipo === 'nome') dest.add(s.alvo.nome);
-    if (s.tipo === 'paraIntervalo') dest.add(s.nome);
-    if (s.tipo === 'se') { s.ramos.forEach((r) => nomesAtribuidos(r.corpo, dest)); if (s.senao) nomesAtribuidos(s.senao, dest); }
-    if (s.tipo === 'enquanto' || s.tipo === 'paraIntervalo') nomesAtribuidos(s.corpo, dest);
-  }
-}
 
 function sempreRetorna(corpo: Instr[]): boolean {
   const u = corpo[corpo.length - 1];
@@ -94,428 +102,990 @@ export function compilarWasm(programa: Programa): Compilacao {
   }
 }
 
+const COMBUSTIVEL = 1;
+
 class Gerador {
-  private funcoes: FuncDecl[] = [];
+  readonly tipos: Inferencia;
+  private funcoes = new Map<string, FuncaoExpr>();
   private indiceFuncao = new Map<string, number>();
   private globais = new Map<string, number>();
-  private textos: number[] = [];
-  private posTexto = new Map<string, [number, number]>();
-  private tipos: string[] = [];
+  private constantes = new Map<string, number>();
+  private listas = new Map<string, { item: Tipo; vetor: number; estrutura: number }>();
+  /** Definições da seção de tipos, na ordem dos índices. */
+  private definicoes: number[][] = [];
+  private assinaturas = new Map<string, number>();
+  /** Funções de apoio (acrescentar, comparar e escrever listas), criadas só quando o programa precisa. */
+  private apoios = new Map<string, { indice: number; assinatura: number; corpo: number[] }>();
 
   constructor(private programa: Programa) {
     for (const s of programa.corpo) {
       if (s.tipo === 'importar') throw new NaoCompilavel('"importar" ainda não é compilado para WebAssembly', s.linha);
-      if (s.tipo === 'funcDecl') {
-        const f = s.funcao;
-        if (!f.nome) throw new NaoCompilavel('função sem nome', s.linha);
-        if (this.indiceFuncao.has(f.nome)) throw new NaoCompilavel(`a função "${f.nome}" é declarada duas vezes`, s.linha);
-        this.indiceFuncao.set(f.nome, IMPORTS.length + 1 + this.funcoes.length);
-        this.funcoes.push(f);
-      }
+      if (s.tipo !== 'funcDecl') continue;
+      const n = s.funcao.nome!;
+      if (this.funcoes.has(n)) throw new NaoCompilavel(`a função "${n}" é declarada duas vezes`, s.linha);
+      this.indiceFuncao.set(n, NOMES_IMPORTS.length + 1 + this.funcoes.size);
+      this.funcoes.set(n, s.funcao);
     }
-    const atribuidos = new Set<string>();
-    nomesAtribuidos(programa.corpo.filter((s) => s.tipo !== 'funcDecl'), atribuidos);
-    for (const n of atribuidos) {
-      if (this.indiceFuncao.has(n)) throw new NaoCompilavel(`"${n}" é ao mesmo tempo função e variável`, 0);
-      this.globais.set(n, this.globais.size + 1);
+    const principal = programa.corpo.filter((s) => s.tipo !== 'funcDecl');
+    const nomes = new Set<string>();
+    nomesAtribuidos(principal, nomes);
+    for (const f of [null, ...this.funcoes.values()]) {
+      const atribuidos = new Set<string>();
+      nomesAtribuidos(f ? f.corpo : principal, atribuidos);
+      for (const n of atribuidos) if (this.funcoes.has(n) && !f?.params.includes(n)) throw new NaoCompilavel(`"${n}" é ao mesmo tempo função e variável`, f?.linha ?? 0);
     }
-  }
-
-  private tipo(params: number[], res: number[]): number {
-    const chave = `${params.join(',')}>${res.join(',')}`;
-    let i = this.tipos.indexOf(chave);
-    if (i < 0) { i = this.tipos.length; this.tipos.push(chave); }
-    return i;
-  }
-
-  private texto(s: string): [number, number] {
-    let p = this.posTexto.get(s);
-    if (!p) {
-      const b = [...new TextEncoder().encode(s)];
-      p = [this.textos.length, b.length];
-      this.textos.push(...b);
-      this.posTexto.set(s, p);
-    }
-    return p;
+    this.tipos = new Inferencia(this.funcoes, programa);
+    conferirCriacao(programa, this.funcoes, nomes);
+    for (const n of nomes) this.globais.set(n, this.globais.size + COMBUSTIVEL + 1);
   }
 
   modulo(): Uint8Array {
-    const impTipos = IMPORTS.map((f) => this.tipo(f.params, f.res));
-    const principal = new Funcao(this, [], null, this.programa.corpo.filter((s) => s.tipo !== 'funcDecl'));
-    const corpos = [principal.gerar(), ...this.funcoes.map((f) => new Funcao(this, f.params, f, f.corpo).gerar())];
-    const funcTipos = [this.tipo([], []), ...this.funcoes.map((f) => this.tipo(f.params.map(() => T_F64), [T_F64]))];
+    const importados = NOMES_IMPORTS.map((n) => this.assinatura(IMPORTS[n][0].map((t) => [t]), IMPORTS[n][1].map((t) => [t])));
+    const principal = new Funcao(this, null, this.programa.corpo.filter((s) => s.tipo !== 'funcDecl')).gerar();
+    const corpos = [principal, ...[...this.funcoes.values()].map((f) => new Funcao(this, f, f.corpo).gerar())];
+    const tipoVazio = this.assinatura([], []);
+    const funcTipos = [tipoVazio, ...[...this.funcoes.values()].map((f) => {
+      const ret = this.tipos.final(this.tipos.retornos.get(f)!);
+      return this.assinatura(f.params.map((p) => this.valtype(this.tipoLocal(f, p))), ret.k === 'nada' ? [] : [this.valtype(ret)]);
+    })];
+    for (const a of this.apoios.values()) { corpos.push(a.corpo); funcTipos.push(a.assinatura); }
 
-    const tiposSec = this.tipos.map((k) => {
-      const [p, r] = k.split('>').map((x) => (x ? x.split(',').map(Number) : []));
-      return [0x60, ...vetor(p.map((t) => [t])), ...vetor(r.map((t) => [t]))];
-    });
+    const dados: number[] = [], preparar: number[] = [];
+    for (const [texto, global] of this.constantes) {
+      const b = [...new TextEncoder().encode(texto)];
+      preparar.push(OP.i32_const, ...sleb(dados.length), OP.i32_const, ...sleb(b.length), OP.call, ...uleb(IMP.constante), OP.global_set, ...uleb(global));
+      for (const x of b) dados.push(x);
+    }
+    corpos.push([0, ...preparar, OP.end]);
+    funcTipos.push(tipoVazio);
+    const iniciar = NOMES_IMPORTS.length + corpos.length - 1;
+
     const imports = [
-      ...IMPORTS.map((f, i) => [...nome('env'), ...nome(f.nome), 0x00, ...uleb(impTipos[i])]),
+      ...NOMES_IMPORTS.map((n, i) => [...nome('env'), ...nome(n), 0x00, ...uleb(importados[i])]),
       [...nome('env'), ...nome('passos'), 0x03, T_F64, 0x00],
     ];
-    const globais = [...this.globais.values()].map(() => [T_F64, 0x01, OP.f64_const, ...f64(0), OP.end]);
-    globais.unshift([T_F64, 0x01, OP.global_get, 0, OP.end]);
-    const paginas = Math.max(1, Math.ceil(this.textos.length / 65536));
+    const zerada = (t: Tipo) => (t.k === 'num' ? [OP.f64_const, ...f64(0)] : t.k === 'bool' ? [OP.i32_const, 0] : [OP.ref_null, ...this.valtype(t).slice(t.k === 'lista' ? 1 : 0)]);
+    const globais = [
+      [T_F64, 0x01, OP.global_get, 0, OP.end],
+      ...[...this.globais.keys()].map((n) => { const t = this.tipoGlobal(n); return [...this.valtype(t), 0x01, ...zerada(t), OP.end]; }),
+      ...[...this.constantes].map(() => [T_TEXTO, 0x01, OP.ref_null, T_TEXTO, OP.end]),
+    ];
+    // Com listas, os tipos formam um grupo só, em que uma lista pode citar outra. Sem listas, o módulo serve até para navegadores antigos.
+    const tipos = this.listas.size ? [0x01, 0x4e, ...vetor(this.definicoes)] : vetor(this.definicoes);
+    const exportar = (n: string, i: number) => [...nome(n), 0x00, ...uleb(i)];
     return new Uint8Array([
       0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
-      ...secao(1, vetor(tiposSec)),
+      ...secao(1, tipos),
       ...secao(2, vetor(imports)),
       ...secao(3, vetor(funcTipos.map((t) => uleb(t)))),
-      ...secao(5, vetor([[0x00, ...uleb(paginas)]])),
+      ...secao(5, vetor([[0x00, ...uleb(Math.max(1, Math.ceil(dados.length / 65536)))]])),
       ...secao(6, vetor(globais)),
-      ...secao(7, vetor([[...nome('principal'), 0x00, ...uleb(IMPORTS.length)], [...nome('memoria'), 0x02, 0]])),
+      ...secao(7, vetor([exportar('principal', NOMES_IMPORTS.length), exportar('iniciar', iniciar), [...nome('memoria'), 0x02, 0]])),
       ...secao(10, vetor(corpos.map((c) => [...uleb(c.length), ...c]))),
-      ...secao(11, vetor([[0x00, OP.i32_const, ...sleb(0), OP.end, ...uleb(this.textos.length), ...this.textos]])),
+      ...secao(11, vetor([[0x00, OP.i32_const, 0, OP.end, ...uleb(dados.length), ...dados]])),
     ]);
   }
 
-  global(n: string) { const g = this.globais.get(n); return g === undefined ? undefined : g + 1; }
-  funcao(n: string) { const i = this.indiceFuncao.get(n); return i === undefined ? undefined : { i, decl: this.funcoes[i - IMPORTS.length - 1] }; }
-  ehGlobal(n: string) { return this.globais.has(n); }
-  textoEm(s: string) { return this.texto(s); }
-}
+  tipoGlobal(n: string): Tipo { return this.tipos.final(this.tipos.globais.get(n)!); }
+  tipoLocal(f: FuncaoExpr, n: string): Tipo { return this.tipos.final(this.tipos.locais.get(f)!.get(n)!); }
+  global(n: string) { return this.globais.get(n); }
+  funcao(n: string) { return this.indiceFuncao.get(n); }
 
-const COMBUSTIVEL = 1;
-
-class Funcao {
-  private locais = new Map<string, number>();
-  private nLocais = 0;
-  private extras: number[] = [];
-  private c: number[] = [];
-  private rotulos: { tipo: 'saida' | 'continuar' | 'outro' }[] = [];
-
-  constructor(private g: Gerador, params: string[], private decl: FuncDecl | null, private corpo: Instr[]) {
-    params.forEach((p) => this.locais.set(p, this.nLocais++));
-    if (decl) {
-      const atribuidos = new Set<string>();
-      nomesAtribuidos(corpo, atribuidos);
-      for (const n of atribuidos) if (!this.locais.has(n) && !g.ehGlobal(n)) this.novoLocal(n);
-    }
-  }
-
-  private novoLocal(n?: string, tipo = T_F64): number {
-    const i = this.nLocais++;
-    this.extras.push(tipo);
-    if (n) this.locais.set(n, i);
+  constante(s: string): number {
+    let i = this.constantes.get(s);
+    if (i === undefined) { i = COMBUSTIVEL + 1 + this.globais.size + this.constantes.size; this.constantes.set(s, i); }
     return i;
   }
-  private emit(...b: number[]) { this.c.push(...b); }
-  private num(v: number) { this.emit(OP.f64_const, ...f64(v)); }
 
-  gerar(): number[] {
-    this.queimar();
-    this.instrucoes(this.corpo);
-    if (this.decl) {
-      if (!sempreRetorna(this.corpo)) {
-        throw new NaoCompilavel(`a função "${this.decl.nome}" pode terminar sem retornar um número`, this.decl.linha);
-      }
-      this.emit(OP.unreachable);
+  private assinatura(params: number[][], res: number[][]): number {
+    const def = [0x60, ...vetor(params), ...vetor(res)], chave = def.join();
+    let i = this.assinaturas.get(chave);
+    if (i === undefined) { i = this.definicoes.push(def) - 1; this.assinaturas.set(chave, i); }
+    return i;
+  }
+
+  /** Uma lista é uma estrutura com o tamanho e um vetor com folga no fim, para acrescentar sem copiar tudo. */
+  lista(t: Lista) {
+    const chave = nomeDoTipo(t);
+    let l = this.listas.get(chave);
+    if (!l) {
+      const item = this.valtype(t.item);
+      const vetorIdx = this.definicoes.push([0x5e, ...item, 0x01]) - 1;
+      const estrutura = this.definicoes.push([0x5f, 0x02, T_I32, 0x01, T_REF_NULA, ...sleb(vetorIdx), 0x01]) - 1;
+      l = { item: t.item, vetor: vetorIdx, estrutura };
+      this.listas.set(chave, l);
     }
-    this.emit(OP.end);
-    const grupos: number[][] = [];
+    return l;
+  }
+
+  valtype(t: Tipo): number[] {
+    switch (t.k) {
+      case 'num': return [T_F64];
+      case 'bool': return [T_I32];
+      case 'texto': return [T_TEXTO];
+      case 'lista': return [T_REF_NULA, ...sleb(this.lista(t).estrutura)];
+      default: throw new Error(`tipo sem representação: ${t.k}`);
+    }
+  }
+
+  apoio(chave: string, params: Tipo[], ret: Tipo, corpo: (m: Montador) => void): number {
+    let a = this.apoios.get(chave);
+    if (!a) {
+      a = { indice: NOMES_IMPORTS.length + 1 + this.funcoes.size + this.apoios.size, assinatura: this.assinatura(params.map((p) => this.valtype(p)), [this.valtype(ret)]), corpo: [] };
+      this.apoios.set(chave, a);
+      const m = new Montador(this, params.length);
+      corpo(m);
+      a.corpo = m.fechar();
+    }
+    return a.indice;
+  }
+}
+
+/** Monta o corpo de uma função: guarda os bytes, as variáveis locais e sabe trabalhar com listas e textos. */
+class Montador {
+  protected extras: number[][] = [];
+  protected c: number[] = [];
+
+  constructor(readonly g: Gerador, protected nLocais: number) {}
+
+  fechar(): number[] {
+    const grupos: [number, number[]][] = [];
     for (const t of this.extras) {
       const u = grupos[grupos.length - 1];
-      if (u && u[1] === t) u[0]++;
+      if (u && u[1].join() === t.join()) u[0]++;
       else grupos.push([1, t]);
     }
-    return [...vetor(grupos.map(([n, t]) => [...uleb(n), t])), ...this.c];
+    return [...vetor(grupos.map(([n, t]) => [...uleb(n), ...t])), ...this.c, OP.end];
+  }
+
+  emit(...b: number[]) { for (const x of b) this.c.push(x); }
+  novo(valtype: number[]): number { this.extras.push(valtype); return this.nLocais++; }
+  novoDe(t: Tipo) { return this.novo(this.g.valtype(t)); }
+  get(i: number) { this.emit(OP.local_get, ...uleb(i)); }
+  set(i: number) { this.emit(OP.local_set, ...uleb(i)); }
+  tee(i: number) { this.emit(OP.local_tee, ...uleb(i)); }
+  i32(v: number) { this.emit(OP.i32_const, ...sleb(v)); }
+  num(v: number) { this.emit(OP.f64_const, ...f64(v)); }
+  chamar(f: Importada) { this.emit(OP.call, ...uleb(IMP[f])); }
+  chamarApoio(i: number) { this.emit(OP.call, ...uleb(i)); }
+  constante(s: string) { this.emit(OP.global_get, ...uleb(this.g.constante(s))); }
+  falhar(codigo: number, linha: number) { this.i32(codigo); this.i32(linha); this.chamar('erro'); this.emit(OP.unreachable); }
+  /** Gera um bloco (`block`, `loop` ou `if`). Quem precisa contar a profundidade dos saltos troca este método. */
+  bloco(op: number, corpo: () => void, tipo: number[] = [VAZIO]) { this.emit(op, ...tipo); corpo(); this.emit(OP.end); }
+  se(corpo: () => void) { this.bloco(OP.if, corpo); }
+
+  /** Repete `corpo` para i de 0 até n - 1. Dentro dele, `sair(d)` deixa o laço, com `d` blocos abertos pelo corpo. */
+  contar(n: number, corpo: (i: number, sair: (d: number) => void) => void) {
+    const i = this.novo([T_I32]);
+    this.i32(0); this.set(i);
+    this.bloco(OP.block, () => this.bloco(OP.loop, () => {
+      this.get(i); this.get(n); this.emit(OP.i32_ge_s, OP.br_if, 1);
+      corpo(i, (d) => this.emit(OP.br, 1 + d));
+      this.get(i); this.i32(1); this.emit(OP.i32_add); this.set(i);
+      this.emit(OP.br, 0);
+    }));
+  }
+
+  // Listas. `l` é uma variável local com a lista.
+  tamanho(t: Lista, l: number) { this.get(l); this.emit(...GC.struct_get, ...uleb(this.g.lista(t).estrutura), 0); }
+  itens(t: Lista, l: number) { this.get(l); this.emit(...GC.struct_get, ...uleb(this.g.lista(t).estrutura), 1); }
+  ler(t: Lista, l: number, i: number) { this.itens(t, l); this.get(i); this.emit(...GC.array_get, ...uleb(this.g.lista(t).vetor)); }
+  /** Deixa na pilha uma lista vazia com espaço para `cap` itens (uma variável local). */
+  vazia(t: Lista, cap: number) {
+    const { vetor: v, estrutura } = this.g.lista(t);
+    this.i32(0); this.get(cap); this.emit(...GC.array_new_default, ...uleb(v), ...GC.struct_new, ...uleb(estrutura));
+  }
+  copiar(t: Lista, destino: () => void, posDestino: () => void, origem: () => void, posOrigem: () => void, n: () => void) {
+    const v = uleb(this.g.lista(t).vetor);
+    destino(); posDestino(); origem(); posOrigem(); n();
+    this.emit(...GC.array_copy, ...v, ...v);
+  }
+  mudarTamanho(t: Lista, l: number, n: () => void) { this.get(l); n(); this.emit(...GC.struct_set, ...uleb(this.g.lista(t).estrutura), 0); }
+
+  /** (lista, item) → a mesma lista, com o item no fim. */
+  acrescentar(t: Lista) {
+    this.chamarApoio(this.g.apoio(`acrescentar ${nomeDoTipo(t)}`, [t, t.item], t, (m) => {
+      const { vetor: v, estrutura } = m.g.lista(t), n = m.novo([T_I32]), maior = m.novo([T_REF_NULA, ...sleb(v)]);
+      m.tamanho(t, 0); m.tee(n);
+      m.itens(t, 0); m.emit(...GC.array_len, OP.i32_eq);
+      m.se(() => {
+        m.get(n); m.i32(2); m.emit(OP.i32_mul); m.i32(8); m.emit(OP.i32_add, ...GC.array_new_default, ...uleb(v)); m.set(maior);
+        m.copiar(t, () => m.get(maior), () => m.i32(0), () => m.itens(t, 0), () => m.i32(0), () => m.get(n));
+        m.get(0); m.get(maior); m.emit(...GC.struct_set, ...uleb(estrutura), 1);
+      });
+      m.itens(t, 0); m.get(n); m.get(1); m.emit(...GC.array_set, ...uleb(v));
+      m.mudarTamanho(t, 0, () => { m.get(n); m.i32(1); m.emit(OP.i32_add); });
+      m.get(0);
+    }));
+  }
+
+  /** (posição, tamanho, linha) → índice conferido. Aceita posições negativas, a partir do fim. */
+  conferirPosicao() {
+    this.chamarApoio(this.g.apoio('posição', [NUM, BOOL, BOOL], BOOL, (m) => {
+      const k = m.novo([T_I32]);
+      m.get(0); m.emit(...I32_DE_F64); m.tee(k); m.emit(OP.f64_de_i32); m.get(0); m.emit(OP.f64_eq);
+      m.se(() => {
+        m.get(k); m.i32(0); m.emit(OP.i32_lt_s);
+        m.se(() => { m.get(k); m.get(1); m.emit(OP.i32_add); m.set(k); });
+        m.get(k); m.get(1); m.emit(OP.i32_lt_u);
+        m.se(() => { m.get(k); m.emit(OP.return); });
+      });
+      m.get(0); m.get(1); m.get(2); m.chamar('erro_posicao'); m.emit(OP.unreachable);
+    }));
+  }
+
+  /** Compara os dois valores do topo da pilha. */
+  igual(t: Tipo) {
+    if (t.k === 'num') this.emit(OP.f64_eq);
+    else if (t.k === 'bool') this.emit(OP.i32_eq);
+    else if (t.k === 'texto') this.chamar('igual');
+    else if (t.k === 'lista') {
+      this.chamarApoio(this.g.apoio(`igual ${nomeDoTipo(t)}`, [t, t], BOOL, (m) => {
+        const n = m.novo([T_I32]);
+        m.get(0); m.get(1); m.emit(OP.ref_eq);
+        m.se(() => { m.i32(1); m.emit(OP.return); });
+        m.tamanho(t, 0); m.tee(n); m.tamanho(t, 1); m.emit(OP.i32_ne);
+        m.se(() => { m.i32(0); m.emit(OP.return); });
+        m.contar(n, (i) => {
+          m.ler(t, 0, i); m.ler(t, 1, i); m.igual(t.item); m.emit(OP.i32_eqz);
+          m.se(() => { m.i32(0); m.emit(OP.return); });
+        });
+        m.i32(1);
+      }));
+    }
+  }
+
+  /** Troca o valor do topo da pilha pelo texto que o representa. `dentro` de uma lista, textos ganham aspas. */
+  paraTexto(t: Tipo, dentro = false, prof = 0) {
+    if (t.k === 'num') this.chamar('de_num');
+    else if (t.k === 'bool') this.chamar('de_logico');
+    else if (t.k === 'texto') { if (dentro) this.chamar('citar'); }
+    else if (t.k === 'lista') {
+      if (prof > 6) { this.emit(OP.drop); this.constante('…'); return; }
+      this.chamarApoio(this.g.apoio(`texto ${prof} ${nomeDoTipo(t)}`, [t], TEXTO, (m) => {
+        const n = m.novo([T_I32]), s = m.novo([T_TEXTO]);
+        m.tamanho(t, 0); m.set(n);
+        m.constante('['); m.set(s);
+        m.contar(n, (i) => {
+          m.get(i); m.se(() => { m.get(s); m.constante(', '); m.chamar('juntar'); m.set(s); });
+          m.get(s); m.ler(t, 0, i); m.paraTexto(t.item, true, prof + 1); m.chamar('juntar'); m.set(s);
+        });
+        m.get(s); m.constante(']'); m.chamar('juntar');
+      }));
+    }
+  }
+
+  /** Troca o valor do topo por 1 se ele conta como verdadeiro, ou 0. */
+  verdade(t: Tipo) {
+    if (t.k === 'num') { this.num(0); this.emit(OP.f64_ne); }
+    else if (t.k === 'texto') { this.chamar('tamanho'); this.i32(0); this.emit(OP.i32_ne); }
+    else if (t.k === 'lista') { this.emit(...GC.struct_get, ...uleb(this.g.lista(t).estrutura), 0); this.i32(0); this.emit(OP.i32_ne); }
+  }
+}
+
+type Rotulo = 'saida' | 'continuar' | 'outro';
+
+class Funcao extends Montador {
+  private locais = new Map<string, { i: number; t: Tipo }>();
+  private rotulos: Rotulo[] = [];
+  private proximo: Rotulo = 'outro';
+
+  constructor(g: Gerador, private decl: FuncaoExpr | null, private corpo: Instr[]) {
+    super(g, decl?.params.length ?? 0);
+    if (!decl) return;
+    decl.params.forEach((p, i) => this.locais.set(p, { i, t: g.tipoLocal(decl, p) }));
+    for (const n of g.tipos.locais.get(decl)!.keys()) if (!this.locais.has(n)) { const t = g.tipoLocal(decl, n); this.locais.set(n, { i: this.novoDe(t), t }); }
+  }
+
+  gerar(): number[] {
+    this.queimar(this.decl?.linha ?? this.corpo[0]?.linha ?? 0);
+    this.instrucoes(this.corpo);
+    if (this.decl && this.g.tipos.retornos.get(this.decl)!.k !== 'nada') {
+      if (!sempreRetorna(this.corpo)) throw new NaoCompilavel(`a função "${this.decl.nome}" pode terminar sem retornar um valor`, this.decl.linha);
+      this.emit(OP.unreachable);
+    }
+    return this.fechar();
   }
 
   /** Gasta um passo do limite; acabou, para com o erro de laço infinito. */
-  private queimar() {
-    this.emit(OP.global_get, COMBUSTIVEL, ...[OP.f64_const, ...f64(1)], OP.f64_sub, OP.global_set, COMBUSTIVEL);
-    this.emit(OP.global_get, COMBUSTIVEL, OP.f64_const, ...f64(0), OP.f64_lt, OP.if, VAZIO);
-    this.falhar(1);
-    this.emit(OP.end);
-  }
-  private falhar(codigo: number) {
-    this.emit(OP.i32_const, ...sleb(codigo), OP.call, IMP.erro, OP.unreachable);
+  private queimar(linha: number) {
+    this.emit(OP.global_get, COMBUSTIVEL); this.num(1); this.emit(OP.f64_sub, OP.global_set, COMBUSTIVEL);
+    this.emit(OP.global_get, COMBUSTIVEL); this.num(0); this.emit(OP.f64_lt);
+    this.se(() => this.falhar(ERRO.passos, linha));
   }
 
-  private bloco(op: number, tipo: 'saida' | 'continuar' | 'outro', corpo: () => void) {
-    this.emit(op, VAZIO);
-    this.rotulos.push({ tipo });
-    corpo();
+  bloco(op: number, corpo: () => void, tipo: number[] = [VAZIO]) {
+    this.rotulos.push(this.proximo);
+    this.proximo = 'outro';
+    super.bloco(op, corpo, tipo);
     this.rotulos.pop();
-    this.emit(OP.end);
   }
-  private profundidade(tipo: 'saida' | 'continuar', linha: number): number {
-    for (let i = this.rotulos.length - 1; i >= 0; i--) if (this.rotulos[i].tipo === tipo) return this.rotulos.length - 1 - i;
-    throw new NaoCompilavel(`"${tipo === 'saida' ? 'parar' : 'continuar'}" fora de um laço`, linha);
+  private rotulado(rotulo: Rotulo, op: number, corpo: () => void) { this.proximo = rotulo; this.bloco(op, corpo); }
+  private saltar(rotulo: Rotulo, linha: number) {
+    const i = this.rotulos.lastIndexOf(rotulo);
+    if (i < 0) throw new NaoCompilavel(`"${rotulo === 'saida' ? 'parar' : 'continuar'}" fora de um laço`, linha);
+    this.emit(OP.br, ...uleb(this.rotulos.length - 1 - i));
   }
 
+  private tipo(e: Expr): Tipo { return this.g.tipos.de(e); }
   private instrucoes(corpo: Instr[]) { for (const s of corpo) this.instrucao(s); }
 
   private instrucao(s: Instr) {
     switch (s.tipo) {
-      case 'expr': {
-        const e = s.expr;
-        if (e.tipo === 'chamada' && e.alvo.tipo === 'nome' && e.alvo.nome === 'mostrar') return this.mostrar(e.args);
-        if (e.tipo !== 'chamada') throw new NaoCompilavel('expressão solta que não é uma chamada', s.linha);
-        this.expr(e, 'num');
-        this.emit(OP.drop);
+      case 'expr':
+        this.expr(s.expr);
+        if (this.tipo(s.expr).k !== 'nada') this.emit(OP.drop);
         return;
-      }
-      case 'atribuir': {
-        if (s.alvo.tipo !== 'nome') throw new NaoCompilavel('atribuição a campo ou posição de lista', s.linha);
-        const n = s.alvo.nome;
-        if (s.op !== '=') this.carregar(n, s.linha);
-        this.expr(s.valor, 'num');
-        if (s.op !== '=') {
-          if (s.op === '/=') this.divisao(s.linha);
-          else this.emit({ '+=': OP.f64_add, '-=': OP.f64_sub, '*=': OP.f64_mul }[s.op]);
-        }
-        this.guardar(n, s.linha);
-        return;
-      }
+      case 'atribuir': return this.atribuir(s);
       case 'se': {
         const ramo = (i: number) => {
           if (i === s.ramos.length) { if (s.senao) this.instrucoes(s.senao); return; }
           this.condicao(s.ramos[i].cond);
-          this.emit(OP.if, VAZIO);
-          this.rotulos.push({ tipo: 'outro' });
-          this.instrucoes(s.ramos[i].corpo);
-          if (i + 1 < s.ramos.length || s.senao) { this.emit(OP.else); ramo(i + 1); }
-          this.rotulos.pop();
-          this.emit(OP.end);
+          this.se(() => {
+            this.instrucoes(s.ramos[i].corpo);
+            if (i + 1 < s.ramos.length || s.senao) { this.emit(OP.else); ramo(i + 1); }
+          });
         };
         return ramo(0);
       }
       case 'enquanto':
-        return this.bloco(OP.block, 'saida', () => this.bloco(OP.loop, 'continuar', () => {
-          this.queimar();
+        return this.rotulado('saida', OP.block, () => this.rotulado('continuar', OP.loop, () => {
+          this.queimar(s.linha);
           this.condicao(s.cond);
           this.emit(OP.i32_eqz, OP.br_if, 1);
           this.instrucoes(s.corpo);
           this.emit(OP.br, 0);
         }));
       case 'paraIntervalo': {
-        const fim = this.novoLocal(), passo = this.novoLocal();
-        this.expr(s.inicio, 'num'); this.guardar(s.nome, s.linha);
-        this.expr(s.fim, 'num'); this.emit(OP.local_set, ...uleb(fim));
-        if (s.passo) this.expr(s.passo, 'num'); else this.num(1);
-        this.emit(OP.local_tee, ...uleb(passo), OP.f64_const, ...f64(0), OP.f64_eq, OP.if, VAZIO);
-        this.falhar(3);
-        this.emit(OP.end);
-        this.bloco(OP.block, 'saida', () => this.bloco(OP.loop, 'outro', () => {
-          this.queimar();
-          this.emit(OP.local_get, ...uleb(passo), OP.f64_const, ...f64(0), OP.f64_gt, OP.if, T_I32);
-          this.carregar(s.nome, s.linha); this.emit(OP.local_get, ...uleb(fim), OP.f64_le, OP.else);
-          this.carregar(s.nome, s.linha); this.emit(OP.local_get, ...uleb(fim), OP.f64_ge, OP.end);
+        const fim = this.novo([T_F64]), passo = this.novo([T_F64]);
+        this.expr(s.inicio); this.guardar(s.nome);
+        this.expr(s.fim); this.set(fim);
+        if (s.passo) this.expr(s.passo); else this.num(1);
+        this.tee(passo); this.num(0); this.emit(OP.f64_eq);
+        this.se(() => this.falhar(ERRO.passoZero, s.linha));
+        this.rotulado('saida', OP.block, () => this.bloco(OP.loop, () => {
+          this.queimar(s.linha);
+          this.get(passo); this.num(0); this.emit(OP.f64_gt);
+          this.bloco(OP.if, () => {
+            this.carregar(s.nome); this.get(fim); this.emit(OP.f64_le, OP.else);
+            this.carregar(s.nome); this.get(fim); this.emit(OP.f64_ge);
+          }, [T_I32]);
           this.emit(OP.i32_eqz, OP.br_if, 1);
-          this.bloco(OP.block, 'continuar', () => this.instrucoes(s.corpo));
-          this.carregar(s.nome, s.linha); this.emit(OP.local_get, ...uleb(passo), OP.f64_add);
-          this.guardar(s.nome, s.linha);
+          this.rotulado('continuar', OP.block, () => this.instrucoes(s.corpo));
+          this.carregar(s.nome); this.get(passo); this.emit(OP.f64_add); this.guardar(s.nome);
           this.emit(OP.br, 0);
         }));
         return;
       }
+      case 'paraEm': return this.paraEm(s);
       case 'retornar':
-        if (!this.decl) throw new NaoCompilavel('"retornar" fora de uma função', s.linha);
-        if (!s.valor) throw new NaoCompilavel('"retornar" sem valor', s.linha);
-        this.expr(s.valor, 'num');
+        if (s.valor) this.expr(s.valor);
         this.emit(OP.return);
         return;
-      case 'parar': this.emit(OP.br, ...uleb(this.profundidade('saida', s.linha))); return;
-      case 'continuar': this.emit(OP.br, ...uleb(this.profundidade('continuar', s.linha))); return;
-      case 'funcDecl': throw new NaoCompilavel('função declarada dentro de outra', s.linha);
+      case 'parar': return this.saltar('saida', s.linha);
+      case 'continuar': return this.saltar('continuar', s.linha);
       default: throw new NaoCompilavel(`"${s.tipo}" ainda não é compilado para WebAssembly`, s.linha);
     }
   }
 
-  private mostrar(args: Expr[]) {
-    args.forEach((a, i) => {
-      if (i > 0) this.textoFixo(' ');
-      if (a.tipo === 'texto') {
-        for (const p of a.partes) {
-          if (typeof p === 'string') this.textoFixo(p);
-          else this.parte(p);
-        }
-      } else this.parte(a);
-    });
-    this.emit(OP.call, IMP.fim_linha);
-  }
-  private textoFixo(s: string) {
-    if (!s) return;
-    const [pos, tam] = this.g.textoEm(s);
-    this.emit(OP.i32_const, ...sleb(pos), OP.i32_const, ...sleb(tam), OP.call, IMP.parte_texto);
-  }
-  private parte(e: Expr) {
-    const t = this.expr(e);
-    this.emit(OP.call, t === 'num' ? IMP.parte_num : IMP.parte_logico);
+  /** Percorre uma cópia da lista, como a máquina virtual: mudar a lista no meio do laço não muda o laço. */
+  private paraEm(s: Extract<Instr, { tipo: 'paraEm' }>) {
+    const t = this.tipo(s.iteravel), n = this.novo([T_I32]), i = this.novo([T_I32]), fonte = this.novoDe(t);
+    this.expr(s.iteravel); this.set(fonte);
+    if (t.k === 'lista') { this.duplicar(t, fonte); this.set(fonte); this.tamanho(t, fonte); } else { this.get(fonte); this.chamar('tamanho'); }
+    this.set(n);
+    this.i32(0); this.set(i);
+    this.rotulado('saida', OP.block, () => this.bloco(OP.loop, () => {
+      this.queimar(s.linha);
+      this.get(i); this.get(n); this.emit(OP.i32_ge_s, OP.br_if, 1);
+      if (t.k === 'lista') this.ler(t, fonte, i);
+      else { this.get(fonte); this.get(i); this.emit(OP.f64_de_i32); this.i32(s.linha); this.chamar('letra'); }
+      this.guardar(s.nome);
+      this.get(i); this.i32(1); this.emit(OP.i32_add); this.set(i);
+      this.rotulado('continuar', OP.block, () => this.instrucoes(s.corpo));
+      this.emit(OP.br, 0);
+    }));
   }
 
-  private carregar(n: string, linha: number) {
-    const l = this.locais.get(n);
-    if (l !== undefined) return this.emit(OP.local_get, ...uleb(l));
-    const g = this.g.global(n);
-    if (g !== undefined) return this.emit(OP.global_get, ...uleb(g));
-    if (this.g.funcao(n)) throw new NaoCompilavel(`a função "${n}" usada como valor`, linha);
-    throw new NaoCompilavel(`"${n}" não foi definido`, linha);
+  private atribuir(s: Extract<Instr, { tipo: 'atribuir' }>) {
+    const alvo = s.alvo;
+    if (alvo.tipo === 'indice') {
+      const t = this.tipo(alvo.alvo) as Lista, l = this.guardado(alvo.alvo), i = this.guardado(alvo.indice), v = this.novoDe(t.item);
+      if (s.op === '=') this.expr(s.valor);
+      else this.operar(s.op[0], t.item, () => this.lerPosicao(t, l, i, s.linha), s.valor, t.item, s.linha);
+      this.set(v);
+      this.itens(t, l); this.posicaoDe(t, l, i, s.linha); this.get(v);
+      this.emit(...GC.array_set, ...uleb(this.g.lista(t).vetor));
+      return;
+    }
+    const n = (alvo as Extract<Expr, { tipo: 'nome' }>).nome;
+    if (s.op === '=') this.expr(s.valor);
+    else { const t = this.tipoDoNome(n); this.operar(s.op[0], t, () => this.carregar(n), s.valor, t, s.linha); }
+    this.guardar(n);
   }
-  private guardar(n: string, linha: number) {
+
+  private tipoDoNome(n: string): Tipo { return this.locais.get(n)?.t ?? this.g.tipoGlobal(n); }
+  private carregar(n: string) {
     const l = this.locais.get(n);
-    if (l !== undefined) return this.emit(OP.local_set, ...uleb(l));
-    const g = this.g.global(n);
-    if (g !== undefined) return this.emit(OP.global_set, ...uleb(g));
-    throw new NaoCompilavel(`"${n}" não pode ser atribuído aqui`, linha);
+    if (l) this.get(l.i); else this.emit(OP.global_get, ...uleb(this.g.global(n)!));
+  }
+  private guardar(n: string) {
+    const l = this.locais.get(n);
+    if (l) this.set(l.i); else this.emit(OP.global_set, ...uleb(this.g.global(n)!));
+  }
+  /** Calcula a expressão e a deixa numa variável local nova. */
+  private guardado(e: Expr): number { this.expr(e); const l = this.novoDe(this.tipo(e)); this.set(l); return l; }
+
+  private posicaoDe(t: Lista, l: number, i: number, linha: number) { this.get(i); this.tamanho(t, l); this.i32(linha); this.conferirPosicao(); }
+  private lerPosicao(t: Lista, l: number, i: number, linha: number) {
+    this.itens(t, l); this.posicaoDe(t, l, i, linha); this.emit(...GC.array_get, ...uleb(this.g.lista(t).vetor));
   }
 
   private condicao(e: Expr) {
-    if (this.expr(e) === 'num') this.emit(OP.f64_const, ...f64(0), OP.f64_ne);
+    if (this.g.tipos.condicoes.has(e) && e.tipo === 'curto') {
+      this.condicao(e.esq);
+      this.bloco(OP.if, () => {
+        if (e.op === 'e') { this.condicao(e.dir); this.emit(OP.else); this.i32(0); }
+        else { this.i32(1); this.emit(OP.else); this.condicao(e.dir); }
+      }, [T_I32]);
+    } else { this.expr(e); this.verdade(this.tipo(e)); }
   }
 
-  /** Divide o que está na pilha (a, b), parando com erro se b for zero. */
-  private divisao(linha: number) {
-    void linha;
-    const b = this.novoLocal();
-    this.emit(OP.local_tee, ...uleb(b), OP.f64_const, ...f64(0), OP.f64_eq, OP.if, VAZIO);
-    this.falhar(2);
-    this.emit(OP.end, OP.local_get, ...uleb(b), OP.f64_div);
-  }
-
-  private expr(e: Expr, esperado?: Tipo): Tipo {
-    const t = this.exprSemChecar(e);
-    if (esperado && t !== esperado) {
-      throw new NaoCompilavel(esperado === 'num' ? 'um valor lógico usado onde se espera um número' : 'um número usado onde se espera um valor lógico', e.linha);
-    }
-    return t;
-  }
-
-  private exprSemChecar(e: Expr): Tipo {
+  private expr(e: Expr): void {
     switch (e.tipo) {
-      case 'numero': this.num(e.valor); return 'num';
-      case 'logico': this.emit(OP.i32_const, e.valor ? 1 : 0); return 'bool';
-      case 'nome': this.carregar(e.nome, e.linha); return 'num';
+      case 'numero': return this.num(e.valor);
+      case 'logico': return this.i32(e.valor ? 1 : 0);
+      case 'nome': return this.carregar(e.nome);
+      case 'texto': return this.textoComPartes(e.partes);
+      case 'lista': {
+        const l = this.g.lista(this.tipo(e) as Lista);
+        this.i32(e.itens.length);
+        e.itens.forEach((i) => this.expr(i));
+        this.emit(...GC.array_new_fixed, ...uleb(l.vetor), ...uleb(e.itens.length), ...GC.struct_new, ...uleb(l.estrutura));
+        return;
+      }
       case 'unario':
-        if (e.op === '-') { this.expr(e.valor, 'num'); this.emit(OP.f64_neg); return 'num'; }
-        this.condicao(e.valor); this.emit(OP.i32_eqz); return 'bool';
+        if (e.op === '-') { this.expr(e.valor); this.emit(OP.f64_neg); } else { this.condicao(e.valor); this.emit(OP.i32_eqz); }
+        return;
       case 'curto': {
-        this.expr(e.esq, 'bool');
-        this.emit(OP.if, T_I32);
-        if (e.op === 'e') { this.expr(e.dir, 'bool'); this.emit(OP.else, OP.i32_const, 0); }
-        else { this.emit(OP.i32_const, 1, OP.else); this.expr(e.dir, 'bool'); }
-        this.emit(OP.end);
-        return 'bool';
+        const t = this.tipo(e);
+        if (this.g.tipos.condicoes.has(e)) return this.condicao(e);
+        const v = this.guardado(e.esq);
+        this.get(v); this.verdade(t);
+        this.bloco(OP.if, () => {
+          if (e.op === 'e') { this.expr(e.dir); this.emit(OP.else); this.get(v); }
+          else { this.get(v); this.emit(OP.else); this.expr(e.dir); }
+        }, this.g.valtype(t));
+        return;
       }
       case 'binario': return this.binario(e);
-      case 'chamada': return this.chamada(e);
-      case 'texto': throw new NaoCompilavel('texto fora de mostrar()', e.linha);
+      case 'indice': {
+        const t = this.tipo(e.alvo);
+        if (t.k === 'lista') { const l = this.guardado(e.alvo), i = this.guardado(e.indice); return this.lerPosicao(t, l, i, e.linha); }
+        this.expr(e.alvo); this.expr(e.indice); this.i32(e.linha); this.chamar('letra');
+        return;
+      }
+      case 'membro': return this.quantidade(e.alvo);
+      case 'chamada': return e.alvo.tipo === 'membro' ? this.metodo(e, e.alvo) : this.chamada(e);
       default: throw new NaoCompilavel(`"${e.tipo}" ainda não é compilado para WebAssembly`, e.linha);
     }
   }
 
-  private binario(e: Extract<Expr, { tipo: 'binario' }>): Tipo {
-    const comp: Record<string, number> = { '<': OP.f64_lt, '>': OP.f64_gt, '<=': OP.f64_le, '>=': OP.f64_ge };
-    if (e.op === '==' || e.op === '!=') {
-      const t = this.expr(e.esq);
-      this.expr(e.dir, t);
-      this.emit(t === 'num' ? (e.op === '==' ? OP.f64_eq : OP.f64_ne) : e.op === '==' ? OP.i32_eq : OP.i32_ne);
-      return 'bool';
-    }
-    if (comp[e.op]) { this.expr(e.esq, 'num'); this.expr(e.dir, 'num'); this.emit(comp[e.op]); return 'bool'; }
-    if (e.op === '%') {
-      const a = this.novoLocal(), b = this.novoLocal(), r = this.novoLocal();
-      this.expr(e.esq, 'num'); this.emit(OP.local_set, ...uleb(a));
-      this.expr(e.dir, 'num'); this.emit(OP.local_tee, ...uleb(b), OP.f64_const, ...f64(0), OP.f64_eq, OP.if, VAZIO);
-      this.falhar(2);
-      this.emit(OP.end);
-      const resto = (x: number) => this.emit(OP.local_get, ...uleb(x), OP.local_get, ...uleb(b), OP.local_get, ...uleb(x),
-        OP.local_get, ...uleb(b), OP.f64_div, OP.f64_trunc, OP.f64_mul, OP.f64_sub);
-      resto(a);
-      this.emit(OP.local_get, ...uleb(b), OP.f64_add, OP.local_set, ...uleb(r));
-      resto(r);
-      return 'num';
-    }
-    const arit: Record<string, number> = { '+': OP.f64_add, '-': OP.f64_sub, '*': OP.f64_mul };
-    this.expr(e.esq, 'num');
-    this.expr(e.dir, 'num');
-    if (e.op === '/') { this.divisao(e.linha); return 'num'; }
-    if (!arit[e.op]) throw new NaoCompilavel(`operador "${e.op}"`, e.linha);
-    this.emit(arit[e.op]);
-    return 'num';
+  /** Calcula todas as partes antes de transformar qualquer uma em texto, como a máquina virtual. */
+  private textoComPartes(partes: (string | Expr)[]) {
+    const locais = partes.map((p) => (typeof p === 'string' ? -1 : this.guardado(p)));
+    if (!partes.length) return this.constante('');
+    partes.forEach((p, i) => {
+      if (typeof p === 'string') this.constante(p);
+      else { this.get(locais[i]); this.paraTexto(this.tipo(p)); }
+      if (i) this.chamar('juntar');
+    });
   }
 
-  private chamada(e: Extract<Expr, { tipo: 'chamada' }>): Tipo {
-    if (e.alvo.tipo !== 'nome') throw new NaoCompilavel('chamada de método', e.linha);
-    const n = e.alvo.nome, args = e.args;
-    const f = this.g.funcao(n);
-    if (f) {
-      if (args.length !== f.decl.params.length) {
-        throw new NaoCompilavel(`"${n}" recebe ${f.decl.params.length} argumento(s), não ${args.length}`, e.linha);
-      }
-      args.forEach((a) => this.expr(a, 'num'));
-      this.emit(OP.call, ...uleb(f.i));
-      return 'num';
+  /** Tamanho de um texto ou de uma lista, como número. */
+  private quantidade(e: Expr) {
+    const t = this.tipo(e);
+    this.expr(e);
+    if (t.k === 'lista') this.emit(...GC.struct_get, ...uleb(this.g.lista(t).estrutura), 0); else this.chamar('tamanho');
+    this.emit(OP.f64_de_i32);
+  }
+
+  private binario(e: Extract<Expr, { tipo: 'binario' }>) {
+    const t = this.tipo(e.esq), d = this.tipo(e.dir);
+    if (e.op === '==' || e.op === '!=') {
+      this.expr(e.esq); this.expr(e.dir);
+      if (t.k !== d.k) { this.emit(OP.drop, OP.drop); this.i32(0); } else this.igual(t);
+      if (e.op === '!=') this.emit(OP.i32_eqz);
+      return;
     }
-    const um = (op: number) => { this.aridade(n, args, 1, e.linha); this.expr(args[0], 'num'); this.emit(op); return 'num' as const; };
+    const numeros = { '<': OP.f64_lt, '>': OP.f64_gt, '<=': OP.f64_le, '>=': OP.f64_ge }[e.op];
+    if (numeros !== undefined) {
+      if (t.k !== 'num' && t.k !== 'texto') throw new NaoCompilavel(`"${e.op}" com ${nomeDoTipo(t)}`, e.linha);
+      this.expr(e.esq); this.expr(e.dir);
+      if (t.k === 'num') { this.emit(numeros); return; }
+      this.chamar('comparar'); this.i32(0);
+      this.emit(...{ '<': [OP.i32_lt_s], '>': [OP.i32_gt_s], '<=': [OP.i32_gt_s, OP.i32_eqz], '>=': [OP.i32_ge_s] }[e.op]!);
+      return;
+    }
+    this.operar(e.op, t, () => this.expr(e.esq), e.dir, this.tipo(e), e.linha);
+  }
+
+  /** Uma conta com o lado esquerdo já descrito por `esq`. */
+  private operar(op: string, t: Tipo, esq: () => void, dir: Expr, res: Tipo, linha: number) {
+    const d = this.tipo(dir);
+    if (op === '+' && res.k === 'texto') {
+      esq();
+      if (t.k === 'texto' && d.k === 'texto') { this.expr(dir); this.chamar('juntar'); return; }
+      const a = this.novoDe(t); this.set(a);
+      const b = this.guardado(dir);
+      this.get(a); this.paraTexto(t); this.get(b); this.paraTexto(d); this.chamar('juntar');
+      return;
+    }
+    if (op === '+' && res.k === 'lista') {
+      const a = this.novoDe(res); esq(); this.set(a);
+      const b = this.guardado(dir), n = this.novo([T_I32]);
+      this.tamanho(res, a); this.tamanho(res, b); this.emit(OP.i32_add); this.set(n);
+      const r = this.novoDe(res);
+      this.vazia(res, n); this.set(r);
+      this.copiar(res, () => this.itens(res, r), () => this.i32(0), () => this.itens(res, a), () => this.i32(0), () => this.tamanho(res, a));
+      this.copiar(res, () => this.itens(res, r), () => this.tamanho(res, a), () => this.itens(res, b), () => this.i32(0), () => this.tamanho(res, b));
+      this.mudarTamanho(res, r, () => this.get(n));
+      this.get(r);
+      return;
+    }
+    esq(); this.expr(dir);
+    if (op === '*' && t.k === 'texto') return this.chamar('repetir_livre');
+    if (op === '/' || op === '%') {
+      const b = this.novo([T_F64]);
+      this.tee(b); this.num(0); this.emit(OP.f64_eq);
+      this.se(() => this.falhar(ERRO.divisao, linha));
+      this.get(b);
+      if (op === '/') this.emit(OP.f64_div); else this.resto();
+      return;
+    }
+    this.emit({ '+': OP.f64_add, '-': OP.f64_sub, '*': OP.f64_mul }[op]!);
+  }
+
+  /** Resto com o sinal do divisor, para (a, b) na pilha. Dois inteiros pequenos usam a instrução de inteiros; o resto dos casos é do JavaScript. */
+  private resto() {
+    const x = this.novo([T_F64]), y = this.novo([T_F64]), a = this.novo([T_I32]), b = this.novo([T_I32]);
+    this.set(y); this.set(x);
+    this.get(x); this.emit(...I32_DE_F64); this.tee(a); this.emit(OP.f64_de_i32); this.get(x); this.emit(OP.f64_eq);
+    this.get(y); this.emit(...I32_DE_F64); this.tee(b); this.emit(OP.f64_de_i32); this.get(y); this.emit(OP.f64_eq, OP.i32_and);
+    this.bloco(OP.if, () => {
+      this.get(a); this.get(b); this.emit(OP.i32_rem_s); this.tee(a);
+      this.se(() => {
+        this.get(a); this.get(b); this.emit(OP.i32_xor); this.i32(0); this.emit(OP.i32_lt_s);
+        this.se(() => { this.get(a); this.get(b); this.emit(OP.i32_add); this.set(a); });
+      });
+      this.get(a); this.emit(OP.f64_de_i32, OP.else);
+      this.get(x); this.get(y); this.chamar('resto');
+    }, [T_F64]);
+  }
+
+  private chamada(e: Extract<Expr, { tipo: 'chamada' }>) {
+    const n = (e.alvo as Extract<Expr, { tipo: 'nome' }>).nome, args = e.args, f = this.g.funcao(n);
+    if (f !== undefined) { args.forEach((a) => this.expr(a)); this.emit(OP.call, ...uleb(f)); return; }
+    const um = (op: number) => { this.expr(args[0]); this.emit(op); };
     switch (n) {
+      case 'mostrar':
+        this.textoComPartes(args.flatMap((a, i): (string | Expr)[] => (i ? [' ', a] : [a])));
+        return this.chamar('mostrar');
       case 'absoluto': return um(OP.f64_abs);
       case 'piso': return um(OP.f64_floor);
       case 'teto': return um(OP.f64_ceil);
       case 'raiz': {
-        this.aridade(n, args, 1, e.linha);
-        const v = this.novoLocal();
-        this.expr(args[0], 'num');
-        this.emit(OP.local_tee, ...uleb(v), OP.f64_const, ...f64(0), OP.f64_lt, OP.if, VAZIO);
-        this.falhar(4);
-        this.emit(OP.end, OP.local_get, ...uleb(v), OP.f64_sqrt);
-        return 'num';
+        const v = this.guardado(args[0]);
+        this.get(v); this.num(0); this.emit(OP.f64_lt);
+        this.se(() => this.falhar(ERRO.raiz, e.linha));
+        this.get(v); this.emit(OP.f64_sqrt);
+        return;
       }
-      case 'minimo': case 'maximo':
-        if (args.length < 2) throw new NaoCompilavel(`${n}() com menos de dois números`, e.linha);
-        this.expr(args[0], 'num');
-        for (const a of args.slice(1)) { this.expr(a, 'num'); this.emit(n === 'minimo' ? OP.f64_min : OP.f64_max); }
-        return 'num';
-      case 'potencia':
-        this.aridade(n, args, 2, e.linha);
-        args.forEach((a) => this.expr(a, 'num'));
-        this.emit(OP.call, IMP.potencia);
-        return 'num';
-      case 'arredondar':
-        if (args.length < 1 || args.length > 2) throw new NaoCompilavel('arredondar() recebe 1 ou 2 argumentos', e.linha);
-        this.expr(args[0], 'num');
-        if (args[1]) this.expr(args[1], 'num'); else this.num(0);
-        this.emit(OP.call, IMP.arredondar);
-        return 'num';
-      default:
-        throw new NaoCompilavel(`a função "${n}" não existe no WebAssembly`, e.linha);
+      case 'potencia': args.forEach((a) => this.expr(a)); return this.chamar('potencia');
+      case 'arredondar': case 'formatar_numero':
+        this.expr(args[0]);
+        if (args[1]) this.expr(args[1]); else this.num(n === 'arredondar' ? 0 : 2);
+        return this.chamar(n === 'arredondar' ? 'arredondar' : 'formatar_num');
+      case 'minimo': case 'maximo': case 'soma': case 'media': return this.resumo(n, args, e.linha);
+      case 'intervalo': return this.intervalo(args, e);
+      case 'tamanho': return this.quantidade(args[0]);
+      case 'texto': case 'inspecionar': this.expr(args[0]); return this.paraTexto(this.tipo(args[0]), n === 'inspecionar');
+      case 'tipo': this.expr(args[0]); this.emit(OP.drop); return this.constante(this.tipo(args[0]).k === 'lista' ? 'lista' : nomeDoTipo(this.tipo(args[0])));
+      case 'numero': {
+        const t = this.tipo(args[0]);
+        if (t.k !== 'num' && t.k !== 'texto') throw new NaoCompilavel(`numero() com ${nomeDoTipo(t)}`, e.linha);
+        this.expr(args[0]);
+        if (t.k === 'num') return;
+        this.i32(e.linha);
+        return this.chamar('para_num');
+      }
+      default: throw new NaoCompilavel(`a função "${n}" não existe no WebAssembly`, e.linha);
     }
   }
-  private aridade(n: string, args: Expr[], k: number, linha: number) {
-    if (args.length !== k) throw new NaoCompilavel(`${n}() recebe ${k} argumento(s)`, linha);
+
+  private resumo(n: 'minimo' | 'maximo' | 'soma' | 'media', args: Expr[], linha: number) {
+    const op = n === 'minimo' ? OP.f64_min : n === 'maximo' ? OP.f64_max : OP.f64_add;
+    const inicial = n === 'minimo' ? Infinity : n === 'maximo' ? -Infinity : 0;
+    const t = args.length === 1 ? this.tipo(args[0]) : NUM;
+    this.num(inicial);
+    if (t.k !== 'lista') {
+      for (const a of args) { this.expr(a); this.emit(op); }
+      if (n === 'media') { this.num(args.length); this.emit(OP.f64_div); }
+      return;
+    }
+    const r = this.novo([T_F64]), k = this.novo([T_I32]);
+    this.set(r);
+    const l = this.guardado(args[0]);
+    this.tamanho(t, l); this.tee(k); this.emit(OP.i32_eqz);
+    this.se(() => this.falhar(ERRO[n], linha));
+    this.contar(k, (i) => { this.get(r); this.ler(t, l, i); this.emit(op); this.set(r); });
+    this.get(r);
+    if (n === 'media') { this.get(k); this.emit(OP.f64_de_i32, OP.f64_div); }
+  }
+
+  private intervalo(args: Expr[], e: Expr) {
+    const t = this.tipo(e) as Lista, a = this.novo([T_F64]), b = this.novo([T_F64]), k = this.novo([T_I32]);
+    if (args.length === 2) this.expr(args[0]); else this.num(0);
+    this.set(a);
+    this.expr(args[args.length - 1]); this.set(b);
+    this.get(b); this.get(a); this.emit(OP.f64_sub); this.num(1_000_000); this.emit(OP.f64_gt);
+    this.se(() => this.falhar(ERRO.intervalo, e.linha));
+    this.num(0); this.get(b); this.get(a); this.emit(OP.f64_sub, OP.f64_ceil, OP.f64_max, ...I32_DE_F64); this.set(k);
+    this.construir(t, k, (i) => { this.get(a); this.get(i); this.emit(OP.f64_de_i32, OP.f64_add); });
+  }
+
+  /** Deixa na pilha uma lista nova com `k` itens, cada um calculado por `item`. */
+  private construir(t: Lista, k: number, item: (i: number) => void) {
+    const r = this.novoDe(t), v = this.novoDe(t.item);
+    this.vazia(t, k); this.set(r);
+    this.contar(k, (i) => {
+      item(i); this.set(v);
+      this.itens(t, r); this.get(i); this.get(v); this.emit(...GC.array_set, ...uleb(this.g.lista(t).vetor));
+    });
+    this.mudarTamanho(t, r, () => this.get(k));
+    this.get(r);
+  }
+  private duplicar(t: Lista, l: number) {
+    const k = this.novo([T_I32]);
+    this.tamanho(t, l); this.set(k);
+    this.pedaco(t, l, () => this.i32(0), k);
+  }
+  /** Uma lista nova com `k` itens de `l`, a partir de `inicio`. */
+  private pedaco(t: Lista, l: number, inicio: () => void, k: number) {
+    const r = this.novoDe(t);
+    this.vazia(t, k); this.set(r);
+    this.copiar(t, () => this.itens(t, r), () => this.i32(0), () => this.itens(t, l), inicio, () => this.get(k));
+    this.mudarTamanho(t, r, () => this.get(k));
+    this.get(r);
+  }
+
+  private metodo(e: Extract<Expr, { tipo: 'chamada' }>, m: Extract<Expr, { tipo: 'membro' }>) {
+    const t = this.tipo(m.alvo);
+    if (t.k === 'lista') return this.metodoDeLista(e, m, t);
+    const args = e.args;
+    if (m.nome === 'tamanho') return this.quantidade(m.alvo);
+    this.expr(m.alvo);
+    if (m.nome === 'fatiar') { this.expr(args[0]); if (args[1]) this.expr(args[1]); else this.num(Infinity); return this.chamar('fatiar'); }
+    if (m.nome === 'repetir') { this.expr(args[0]); this.i32(e.linha); return this.chamar('repetir'); }
+    for (const a of args) { this.expr(a); this.paraTexto(this.tipo(a)); }
+    if (m.nome !== 'dividir') return this.chamar(m.nome as Importada);
+    if (!args.length) this.constante(' ');
+    const k = this.novo([T_I32]);
+    this.chamar('dividir'); this.set(k);
+    this.construir(this.tipo(e) as Lista, k, (i) => { this.get(i); this.chamar('pedaco'); });
+  }
+
+  /** Chama `f` com os valores já guardados em `locais`. Uma função curta é copiada para cá, sem chamada nenhuma. */
+  private aplicar(f: Expr, valores: { i: number; t: Tipo }[]): Tipo {
+    if (f.tipo === 'nome') {
+      valores.forEach((v) => this.get(v.i));
+      this.emit(OP.call, ...uleb(this.g.funcao(f.nome)!));
+      return this.g.tipos.final(this.g.tipos.funcao(f.nome).ret);
+    }
+    const curta = f as FuncaoExpr, corpo = corpoCurto(curta)!, fora = this.locais;
+    this.locais = new Map([...fora, ...curta.params.map((p, i) => [p, valores[i]] as const)]);
+    this.expr(corpo);
+    this.locais = fora;
+    return this.tipo(corpo);
+  }
+
+  private metodoDeLista(e: Extract<Expr, { tipo: 'chamada' }>, m: Extract<Expr, { tipo: 'membro' }>, t: Lista) {
+    const args = e.args, item = t.item, l = this.guardado(m.alvo);
+    const k = this.novo([T_I32]);
+    const contarItens = (corpo: (v: number, i: number, sair: (d: number) => void) => void) => {
+      const v = this.novoDe(item);
+      this.tamanho(t, l); this.set(k);
+      this.contar(k, (i, sair) => { this.ler(t, l, i); this.set(v); corpo(v, i, sair); });
+    };
+    const passa = (v: number) => this.verdade(this.aplicar(args[0], [{ i: v, t: item }]));
+    switch (m.nome) {
+      case 'tamanho': this.tamanho(t, l); this.emit(OP.f64_de_i32); return;
+      case 'adicionar': this.get(l); this.expr(args[0]); return this.acrescentar(t);
+      case 'remover': {
+        const pos = this.guardado(args[0]), i = this.novo([T_I32]), v = this.novoDe(item);
+        this.posicaoDe(t, l, pos, e.linha); this.set(i);
+        this.ler(t, l, i); this.set(v);
+        this.tamanho(t, l); this.i32(1); this.emit(OP.i32_sub); this.set(k);
+        this.copiar(t, () => this.itens(t, l), () => this.get(i), () => this.itens(t, l), () => { this.get(i); this.i32(1); this.emit(OP.i32_add); }, () => { this.get(k); this.get(i); this.emit(OP.i32_sub); });
+        this.mudarTamanho(t, l, () => this.get(k));
+        return this.get(v);
+      }
+      case 'contem': case 'posicao': case 'contar': {
+        const x = this.guardado(args[0]), r = this.novo([T_I32]);
+        this.i32(m.nome === 'posicao' ? -1 : 0); this.set(r);
+        contarItens((v, i, sair) => {
+          this.get(v); this.get(x); this.igual(item);
+          this.se(() => {
+            if (m.nome === 'contar') { this.get(r); this.i32(1); this.emit(OP.i32_add); this.set(r); return; }
+            if (m.nome === 'contem') this.i32(1); else this.get(i);
+            this.set(r); sair(1);
+          });
+        });
+        this.get(r);
+        if (m.nome !== 'contem') this.emit(OP.f64_de_i32);
+        return;
+      }
+      case 'juntar': {
+        const sep = this.novo([T_TEXTO]), r = this.novo([T_TEXTO]);
+        if (args.length) { this.expr(args[0]); this.paraTexto(this.tipo(args[0])); } else this.constante(', ');
+        this.set(sep); this.constante(''); this.set(r);
+        contarItens((v, i) => {
+          this.get(i); this.se(() => { this.get(r); this.get(sep); this.chamar('juntar'); this.set(r); });
+          this.get(r); this.get(v); this.paraTexto(item); this.chamar('juntar'); this.set(r);
+        });
+        return this.get(r);
+      }
+      case 'inverter': {
+        const j = this.novo([T_I32]);
+        this.tamanho(t, l); this.set(k);
+        return this.construir(t, k, (i) => { this.get(k); this.get(i); this.emit(OP.i32_sub); this.i32(1); this.emit(OP.i32_sub); this.set(j); this.ler(t, l, j); });
+      }
+      case 'primeiro': case 'ultimo': {
+        const i = this.novo([T_I32]);
+        this.tamanho(t, l); this.tee(k); this.emit(OP.i32_eqz);
+        this.se(() => this.falhar(ERRO.listaVazia, e.linha));
+        if (m.nome === 'primeiro') this.i32(0); else { this.get(k); this.i32(1); this.emit(OP.i32_sub); }
+        this.set(i);
+        return this.ler(t, l, i);
+      }
+      case 'fatiar': {
+        const de = this.novo([T_I32]), ate = this.novo([T_I32]);
+        const cortes = args.map((a) => this.guardado(a));
+        const limite = (v: number) => {
+          this.get(v); this.num(0); this.emit(OP.f64_lt);
+          this.bloco(OP.if, () => {
+            this.num(0); this.tamanho(t, l); this.emit(OP.f64_de_i32); this.get(v); this.emit(OP.f64_add, OP.f64_max, OP.else);
+            this.get(v); this.tamanho(t, l); this.emit(OP.f64_de_i32, OP.f64_min);
+          }, [T_F64]);
+          this.emit(...I32_DE_F64);
+        };
+        limite(cortes[0]); this.set(de);
+        if (args.length > 1) limite(cortes[1]); else this.tamanho(t, l);
+        this.set(ate);
+        this.get(ate); this.get(de); this.emit(OP.i32_sub); this.tee(k); this.i32(0); this.emit(OP.i32_lt_s);
+        this.se(() => { this.i32(0); this.set(k); });
+        return this.pedaco(t, l, () => this.get(de), k);
+      }
+      case 'unicos': {
+        const r = this.listaVazia(t);
+        contarItens((v, i) => {
+          const j = this.novo([T_I32]), fim = this.novo([T_I32]);
+          this.i32(-1); this.set(j);
+          this.get(i); this.i32(1); this.emit(OP.i32_add); this.set(fim);
+          this.contar(fim, (x, sair) => { this.ler(t, l, x); this.get(v); this.igual(item); this.se(() => { this.get(x); this.set(j); sair(1); }); });
+          this.get(j); this.get(i); this.emit(OP.i32_eq);
+          this.se(() => { this.get(r); this.get(v); this.acrescentar(t); this.emit(OP.drop); });
+        });
+        return this.get(r);
+      }
+      case 'mapear': {
+        const novo = this.tipo(e) as Lista, v = this.novoDe(item);
+        this.tamanho(t, l); this.set(k);
+        return this.construir(novo, k, (i) => { this.ler(t, l, i); this.set(v); this.aplicar(args[0], [{ i: v, t: item }]); });
+      }
+      case 'filtrar': {
+        const r = this.listaVazia(t);
+        contarItens((v) => { passa(v); this.se(() => { this.get(r); this.get(v); this.acrescentar(t); this.emit(OP.drop); }); });
+        return this.get(r);
+      }
+      case 'algum': case 'todos': {
+        const r = this.novo([T_I32]), todos = m.nome === 'todos';
+        this.i32(todos ? 1 : 0); this.set(r);
+        contarItens((v, _, sair) => { passa(v); if (todos) this.emit(OP.i32_eqz); this.se(() => { this.i32(todos ? 0 : 1); this.set(r); sair(1); }); });
+        return this.get(r);
+      }
+      case 'reduzir': {
+        const acc = this.guardado(args[1]), ta = this.tipo(args[1]);
+        contarItens((v) => { this.aplicar(args[0], [{ i: acc, t: ta }, { i: v, t: item }]); this.set(acc); });
+        return this.get(acc);
+      }
+      case 'ordenar': return args.length ? this.ordenarCom(args[0], t, l, k) : this.ordenar(t, l, k);
+      default: throw new NaoCompilavel(`o método ".${m.nome}()" de lista`, e.linha);
+    }
+  }
+
+  private listaVazia(t: Lista): number {
+    const zero = this.novo([T_I32]), r = this.novoDe(t);
+    this.i32(0); this.set(zero);
+    this.vazia(t, zero); this.set(r);
+    return r;
+  }
+
+  /** O JavaScript recebe uma chave por item e devolve a ordem, com a mesma comparação da máquina virtual. */
+  private ordenar(t: Lista, l: number, k: number) {
+    const j = this.novo([T_I32]);
+    this.tamanho(t, l); this.set(k);
+    this.contar(k, (i) => {
+      this.ler(t, l, i);
+      if (t.item.k === 'num') this.chamar('chave_num'); else { this.paraTexto(t.item); this.chamar('chave_texto'); }
+    });
+    this.chamar('ordenar');
+    this.construir(t, k, (i) => { this.get(i); this.chamar('ordem'); this.set(j); this.ler(t, l, j); });
+  }
+
+  /** Ordenação por intercalação, estável, com a função de comparação do programa. */
+  private ordenarCom(f: Expr, t: Lista, l: number, k: number) {
+    const v = uleb(this.g.lista(t).vetor), a = this.novoDe(t), b = this.novoDe(t), troca = this.novoDe(t);
+    const [largura, ini, meio, fim, i, j, d] = Array.from({ length: 7 }, () => this.novo([T_I32]));
+    const x = this.novoDe(t.item), y = this.novoDe(t.item);
+    const menor = (de: number, soma: number, destino: number) => {
+      this.get(de); this.get(soma); this.emit(OP.i32_add); this.tee(destino); this.get(k); this.emit(OP.i32_gt_s);
+      this.se(() => { this.get(k); this.set(destino); });
+    };
+    const pegar = (origem: number) => {
+      this.itens(t, b); this.get(d); this.ler(t, a, origem); this.emit(...GC.array_set, ...v);
+      this.get(origem); this.i32(1); this.emit(OP.i32_add); this.set(origem);
+    };
+    this.tamanho(t, l); this.set(k);
+    this.duplicar(t, l); this.set(a);
+    this.duplicar(t, l); this.set(b);
+    this.i32(1); this.set(largura);
+    this.bloco(OP.block, () => this.bloco(OP.loop, () => {
+      this.get(largura); this.get(k); this.emit(OP.i32_ge_s, OP.br_if, 1);
+      this.i32(0); this.set(ini);
+      this.bloco(OP.block, () => this.bloco(OP.loop, () => {
+        this.get(ini); this.get(k); this.emit(OP.i32_ge_s, OP.br_if, 1);
+        menor(ini, largura, meio); menor(meio, largura, fim);
+        this.get(ini); this.tee(i); this.set(d); this.get(meio); this.set(j);
+        this.bloco(OP.block, () => this.bloco(OP.loop, () => {
+          this.get(d); this.get(fim); this.emit(OP.i32_ge_s, OP.br_if, 1);
+          this.get(i); this.get(meio); this.emit(OP.i32_ge_s);
+          this.bloco(OP.if, () => {
+            pegar(j); this.emit(OP.else);
+            this.get(j); this.get(fim); this.emit(OP.i32_ge_s);
+            this.bloco(OP.if, () => {
+              pegar(i); this.emit(OP.else);
+              this.ler(t, a, i); this.set(x); this.ler(t, a, j); this.set(y);
+              this.aplicar(f, [{ i: x, t: t.item }, { i: y, t: t.item }]); this.num(0); this.emit(OP.f64_gt);
+              this.bloco(OP.if, () => { pegar(j); this.emit(OP.else); pegar(i); });
+            });
+          });
+          this.get(d); this.i32(1); this.emit(OP.i32_add); this.set(d);
+          this.emit(OP.br, 0);
+        }));
+        this.get(fim); this.set(ini);
+        this.emit(OP.br, 0);
+      }));
+      this.get(a); this.set(troca); this.get(b); this.set(a); this.get(troca); this.set(b);
+      this.get(largura); this.i32(2); this.emit(OP.i32_mul); this.set(largura);
+      this.emit(OP.br, 0);
+    }));
+    this.get(a);
   }
 }
 
 export interface ResultadoWasm {
   saida: string[];
   erro: string | null;
+  /** O mesmo erro, com a linha e a tradução. */
+  falha: ErroEspiral | null;
 }
 
 /** Instancia o módulo e roda a função principal, com as mesmas regras de saída da VM. */
 export async function rodarWasm(bytes: Uint8Array, maxPassos = 5_000_000): Promise<ResultadoWasm> {
   const saida: string[] = [];
-  let linha = '';
-  let memoria: WebAssembly.Memory | null = null;
-  class Parada extends Error {}
-  const env = {
-    passos: new WebAssembly.Global({ value: 'f64', mutable: false }, maxPassos),
-    parte_num: (v: number) => { linha += formatarNumero(v); },
-    parte_logico: (v: number) => { linha += v ? 'verdadeiro' : 'falso'; },
-    parte_texto: (p: number, n: number) => { linha += new TextDecoder().decode(new Uint8Array(memoria!.buffer, p, n)); },
-    fim_linha: () => { saida.push(linha); linha = ''; },
-    erro: (c: number) => { throw new Parada(ERROS[c](maxPassos)); },
+  let memoria: WebAssembly.Memory | null = null, pedacos: string[] = [], chaves: (number | string)[] = [], ordem: number[] = [];
+  const falhar = (msg: string, linha: number): never => { throw new ErroEspiral('execucao', msg, linha); };
+
+  /** Letras dos textos já indexados. Nulo quando cada letra ocupa uma posição só e dá para indexar o texto direto. */
+  const letras = new Map<string, string[] | null>();
+  const letrasDe = (t: string) => {
+    let l = letras.get(t);
+    if (l === undefined) {
+      if (letras.size >= 64) letras.clear();
+      l = /[\ud800-\udfff]/.test(t) ? [...t] : null;
+      letras.set(t, l);
+    }
+    return l;
+  };
+  const tamanho = (t: string) => letrasDe(t)?.length ?? t.length;
+  const erroPosicao = (i: number, total: number, linha: number) =>
+    falhar(Number.isInteger(i) ? `a posição ${i} não existe numa lista com ${total} ${total === 1 ? 'item' : 'itens'}` : 'a posição de uma lista precisa ser um número inteiro, não número', linha);
+
+  const env: Record<Importada, (...a: never[]) => unknown> = {
+    mostrar: (t: string) => { saida.push(t); },
+    erro: (c: number, linha: number) => falhar(ERROS[c](maxPassos), linha),
+    erro_posicao: erroPosicao,
     potencia: (a: number, b: number) => a ** b,
     arredondar: (v: number, casas: number) => { const f = 10 ** casas; return Math.round(v * f) / f; },
+    resto: (a: number, b: number) => ((a % b) + b) % b,
+    constante: (p: number, n: number) => new TextDecoder('utf-8', { ignoreBOM: true }).decode(new Uint8Array(memoria!.buffer, p, n)),
+    de_num: formatarNumero,
+    de_logico: (v: number) => (v ? 'verdadeiro' : 'falso'),
+    citar: (t: string) => JSON.stringify(t),
+    juntar: (a: string, b: string) => a + b,
+    igual: (a: string, b: string) => (a === b ? 1 : 0),
+    comparar: (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0),
+    tamanho,
+    letra: (t: string, i: number, linha: number) => {
+      const l = letrasDe(t), total = l?.length ?? t.length, p = i < 0 ? total + i : i;
+      if (!Number.isInteger(i) || p < 0 || p >= total) erroPosicao(i, total, linha);
+      return l ? l[p] : t[p];
+    },
+    para_num: (t: string, linha: number) => {
+      const n = Number(t.replace(',', '.'));
+      return Number.isNaN(n) ? falhar(`não dá para converter ${JSON.stringify(t)} em número`, linha) : n;
+    },
+    formatar_num: (v: number, casas: number) => formatarNumero(Number(v.toFixed(casas))),
+    repetir_livre: (t: string, n: number) => t.repeat(Math.max(0, n)),
+    repetir: (t: string, n: number, linha: number) => {
+      if (n < 0 || !Number.isInteger(n)) falhar('".repetir()" espera um número inteiro maior ou igual a zero', linha);
+      if (t.length * n > 1_000_000) falhar('texto grande demais', linha);
+      return t.repeat(n);
+    },
+    maiusculas: (t: string) => t.toLocaleUpperCase('pt-BR'),
+    minusculas: (t: string) => t.toLocaleLowerCase('pt-BR'),
+    aparar: (t: string) => t.trim(),
+    contem: (t: string, x: string) => (t.includes(x) ? 1 : 0),
+    comeca_com: (t: string, x: string) => (t.startsWith(x) ? 1 : 0),
+    termina_com: (t: string, x: string) => (t.endsWith(x) ? 1 : 0),
+    posicao: (t: string, x: string) => { const i = t.indexOf(x); return i < 0 ? -1 : [...t.slice(0, i)].length; },
+    trocar: (t: string, de: string, por: string) => t.split(de).join(por),
+    fatiar: (t: string, de: number, ate: number) => {
+      const l = [...t], pos = (v: number) => (v < 0 ? Math.max(0, l.length + v) : Math.min(v, l.length));
+      return l.slice(pos(de), pos(ate)).join('');
+    },
+    dividir: (t: string, sep: string) => (pedacos = t.split(sep)).length,
+    pedaco: (i: number) => pedacos[i],
+    chave_num: (v: number) => { chaves.push(v); },
+    chave_texto: (t: string) => { chaves.push(t); },
+    ordenar: () => {
+      const c = chaves;
+      chaves = [];
+      ordem = c.map((_, i) => i).sort((a, b) => (typeof c[a] === 'number' ? (c[a] as number) - (c[b] as number) : (c[a] as string).localeCompare(c[b] as string, 'pt-BR')));
+    },
+    ordem: (i: number) => ordem[i],
   };
-  const { instance } = await WebAssembly.instantiate(bytes, { env });
+  const { instance } = await WebAssembly.instantiate(bytes as BufferSource, { env: { ...env, passos: new WebAssembly.Global({ value: 'f64', mutable: false }, maxPassos) } as WebAssembly.ModuleImports });
   memoria = instance.exports.memoria as WebAssembly.Memory;
+  const parou = (falha: ErroEspiral): ResultadoWasm => ({ saida, erro: falha.message, falha });
   try {
+    (instance.exports.iniciar as () => void)();
     (instance.exports.principal as () => void)();
-    return { saida, erro: null };
+    return { saida, erro: null, falha: null };
   } catch (e) {
-    if (e instanceof Parada) return { saida, erro: e.message };
-    if (e instanceof RangeError) return { saida, erro: 'recursão profunda demais: a pilha de chamadas estourou' };
+    if (e instanceof ErroEspiral) return parou(e);
+    if (e instanceof RangeError || e instanceof WebAssembly.RuntimeError) return parou(new ErroEspiral('execucao', 'a memória acabou (recursão profunda demais?)', 0));
     throw e;
   }
 }

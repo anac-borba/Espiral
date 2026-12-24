@@ -144,15 +144,20 @@ código → léxico → parser → árvore sintática → compilador → bytecod
 
 ## Compilação para WebAssembly
 
-Além da máquina virtual, a parte numérica da linguagem compila direto para **WebAssembly binário** ([`src/wasm.ts`](src/wasm.ts)), sem nenhuma biblioteca: o compilador escreve os bytes do módulo (tipos, importações, funções, memória para os textos de `mostrar`). Funções, recursão, `se`, `enquanto`, `para`, `parar`, `continuar` e as funções de matemática da biblioteca padrão viram código nativo. Os erros da VM (divisão por zero, passo zero, raiz de negativo e laço infinito, por um contador de passos) também são detectados, com a mesma mensagem.
+Além da máquina virtual, os programas com números, textos e listas compilam direto para **WebAssembly binário** ([`src/wasm.ts`](src/wasm.ts)), sem nenhuma biblioteca: o compilador descobre o tipo de cada variável ([`src/wasm-tipos.ts`](src/wasm-tipos.ts)) e escreve os bytes do módulo. Funções, recursão, `se`, `enquanto`, `para`, `parar`, `continuar`, as funções de matemática, os métodos de texto e os de lista, inclusive `mapear`, `filtrar`, `reduzir` e `ordenar` com uma função curta, viram código WebAssembly. As operações com textos usam os textos do próprio JavaScript. Os erros da VM (divisão por zero, posição que não existe, lista vazia, laço infinito) também são detectados, com a mesma mensagem e a mesma linha.
 
-O que ainda não é compilado (textos guardados em variáveis, listas, objetos, ciclos, valores quânticos, sinais, `tentar`, `importar`, `perguntar`) é recusado com o motivo e a linha, e o programa roda na VM. Os testes rodam cada programa nos dois e exigem saída idêntica.
+O que ainda não é compilado (objetos, `nulo`, listas com tipos misturados, funções guardadas em variáveis, ciclos, valores quânticos, sinais, `tentar`, `importar`, `perguntar`) é recusado com o motivo e a linha, e o programa roda na VM. Os testes rodam cada programa nos dois, além de 300 programas sorteados, e exigem a mesma saída e o mesmo erro.
 
 | Programa | VM | WebAssembly | Mais rápido |
 | --- | --- | --- | --- |
-| fib(25) recursivo | 157 ms | 1,4 ms | 112× |
-| primos até 20.000 | 169 ms | 1,5 ms | 113× |
-| Collatz de 1 a 3.000 | 205 ms | 1,9 ms | 109× |
+| fib(25) recursivo | 149 ms | 2,2 ms | 67× |
+| primos até 20.000 | 198 ms | 3,7 ms | 54× |
+| Collatz de 1 a 3.000 | 174 ms | 3,3 ms | 52× |
+| crivo de primos até 200.000 | 334 ms | 4,6 ms | 73× |
+| ordenar 20.000 números com função | 180 ms | 4,3 ms | 42× |
+| cifra em 50.000 letras | 98 ms | 12,4 ms | 8× |
+
+Programas com listas precisam de um navegador com coleta de lixo no WebAssembly (Chrome 119, Firefox 120, Safari 18.2 ou mais novos). Nos outros, rodam na VM.
 
 Medido no Node 22, contando compilar e instanciar o módulo, com a gravação da linha do tempo desligada na VM. Para repetir: `npm run comparar-wasm`. Na linha de comando: `espiral programa.esp --wasm`. No [playground](https://anac-borba.github.io/espiral/), o botão **WebAssembly ⚡** roda o programa nos dois e mostra os tempos lado a lado (na primeira execução o navegador ainda está compilando, então a diferença aparece menor).
 
