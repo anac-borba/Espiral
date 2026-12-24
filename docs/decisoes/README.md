@@ -9,3 +9,4 @@ Registro das principais escolhas da linguagem, no formato de ADR (Architecture D
 5. [Palavras-chave em português, com ou sem acento](0005-portugues.md)
 6. [Erros capturados com `tentar` e `capturar`](0006-tentar.md)
 7. [Arquivos importados e perguntas](0007-importar-e-perguntar.md)
+8. [Textos e listas no WebAssembly](0008-textos-e-listas-no-webassembly.md)

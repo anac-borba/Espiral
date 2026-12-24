@@ -67,6 +67,10 @@ import { compilarWasm as _compilarWasm, rodarWasm as _rodarWasm } from './wasm.t
 export async function executarWasm(fonte: string, opcoes: { maxPassos?: number } = {}) {
   const c = _compilarWasm(Parser.analisar(fonte));
   if (!c.ok) return { compilado: false as const, motivo: c.motivo, linha: c.linha };
-  const r = await _rodarWasm(c.bytes, opcoes.maxPassos);
+  let r;
+  try { r = await _rodarWasm(c.bytes, opcoes.maxPassos); } catch (e) {
+    if (e instanceof WebAssembly.CompileError) return { compilado: false as const, motivo: 'listas no WebAssembly precisam de um navegador mais novo', linha: 0 };
+    throw e;
+  }
   return { compilado: true as const, bytes: c.bytes.length, ...r };
 }

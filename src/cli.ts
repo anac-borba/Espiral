@@ -39,7 +39,7 @@ else if (args[0] === 'verificar') {
     rodar(args[0]);
   } else {
     for (const linha of w.saida) console.log(linha);
-    if (w.erro) { console.error('\n' + w.erro); process.exit(1); }
+    if (w.falha) { console.error('\n' + w.falha.em(idioma)); process.exit(1); }
   }
 } else {
   const i = args.indexOf('--semente');

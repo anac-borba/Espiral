@@ -225,7 +225,7 @@ async function rodarWasm() {
   saida.classList.toggle('erro', !!w.erro);
   const linhas = w.saida.map(esc).join('\n');
   const vezes = tW > 0 ? Math.round(tVm / tW) : 0;
-  const comparacao = vm.erro || w.saida.join('\n') !== vm.saida.join('\n')
+  const comparacao = (vm.erro?.message ?? null) !== w.erro || w.saida.join('\n') !== vm.saida.join('\n')
     ? 'a VM deu outro resultado'
     : `máquina virtual ${fmt(tVm)} · WebAssembly ${fmt(tW)}${vezes > 1 ? ` · ${vezes}× mais rápido` : ''}`;
   saida.innerHTML = (w.erro ? (linhas ? linhas + '\n' : '') + esc(w.erro) : linhas || '<span class="meta">(nada foi mostrado)</span>')
