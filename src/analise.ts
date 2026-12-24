@@ -120,6 +120,8 @@ export const DOC_PALAVRAS: Record<string, string> = {
   transmitir: 'Roda uma função em paralelo, como uma sonda: transmitir sonda("Mar").',
   func: 'Define uma função: func nome(a, b) ... fim, ou func(x) => expressão.',
   retornar: 'Sai da função devolvendo um valor.',
+  tentar: 'Executa o bloco e, se algo der errado, continua no "capturar" em vez de encerrar o programa.',
+  capturar: 'O que fazer quando o "tentar" falha. "capturar erro" guarda o que aconteceu em erro.mensagem e erro.linha.',
   fim: 'Fecha um bloco.',
 };
 
@@ -205,6 +207,11 @@ class Verificador {
         if (s.ate) this.condicao(s.ate, s.linha);
         return;
       }
+      case 'tentar':
+        this.bloco(s.corpo);
+        if (s.nome) this.atribuir(s.nome, { k: 'objeto', campos: new Map([['mensagem', T.texto], ['linha', T.numero]]) }, s.linha);
+        this.bloco(s.captura);
+        return;
       case 'funcDecl': {
         const f = s.funcao;
         this.atribuir(f.nome!, { k: 'funcao', params: f.params.length, ret: T.nada }, s.linha);

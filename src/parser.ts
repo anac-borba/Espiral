@@ -87,6 +87,7 @@ export class Parser {
           this.esperar('palavra', 'fim', `para fechar o "ciclo" da linha ${linha}`);
           return { tipo: 'ciclo', ate, corpo, linha };
         }
+        case 'tentar': return this.tentar();
         case 'func':
           if (this.espiar().tipo === 'nome') {
             this.avancar();
@@ -129,6 +130,7 @@ export class Parser {
           return { tipo: t.valor, linha } as Instr;
         }
         case 'senao': this.erro('"senao" sem um "se" antes');
+        case 'capturar': this.erro('"capturar" sem um "tentar" antes');
         case 'fim': this.erro('"fim" sem um bloco aberto');
       }
     }
@@ -167,6 +169,18 @@ export class Parser {
     }
     this.esperar('palavra', 'fim', `para fechar o "se" da linha ${abertura.linha}`);
     return { tipo: 'se', ramos, senao, linha: abertura.linha };
+  }
+
+  private tentar(): Instr {
+    const abertura = this.avancar(), linha = abertura.linha;
+    this.fimDeInstrucao();
+    const corpo = this.bloco(['capturar', 'fim'], abertura);
+    this.esperar('palavra', 'capturar', `no "tentar" da linha ${linha}`);
+    const nome = this.eh('linha') ? null : this.nome('depois de "capturar"');
+    this.fimDeInstrucao();
+    const captura = this.bloco(['fim'], abertura);
+    this.esperar('palavra', 'fim', `para fechar o "tentar" da linha ${linha}`);
+    return { tipo: 'tentar', corpo, nome, captura, linha };
   }
 
   private para(): Instr {

@@ -7,3 +7,4 @@ Registro das principais escolhas da linguagem, no formato de ADR (Architecture D
 3. [Valores quânticos como superposição explícita](0003-quantico.md)
 4. [Sinais com concorrência cooperativa](0004-sinais.md)
 5. [Palavras-chave em português, com ou sem acento](0005-portugues.md)
+6. [Erros capturados com `tentar` e `capturar`](0006-tentar.md)

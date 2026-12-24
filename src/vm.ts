@@ -36,10 +36,12 @@ export interface EntradaDiario { ciclo: number; fim: 'normal' | 'supernova' | 's
 export interface EventoCiclo { passo: number; ciclo: number; linha: number }
 
 interface Quadro { proto: Proto; ip: number; amb: Ambiente; base: number }
-interface RegistroCiclo { quadro: number; fimVolta: number; saida: number; numero: number; altura: number; fora: Ambiente; passos: number; linha: number }
+interface RegistroCiclo { quadro: number; fimVolta: number; saida: number; numero: number; altura: number; fora: Ambiente; passos: number; linha: number; tentativas: number }
+/** Um `tentar` em andamento: o estado para onde voltar se algo der errado dentro dele. */
+interface Tentativa { quadro: number; captura: number; altura: number; ciclos: number; amb: Ambiente }
 interface Iterador { tipo: 'iterador'; itens: Valor[]; i: number }
 /** Uma linha de execução: o programa principal ou uma função transmitida. */
-interface Tarefa { id: number; nome: string; pilha: (Valor | Iterador)[]; quadros: Quadro[]; ciclos: RegistroCiclo[]; esperando: string | null; terminada: boolean }
+interface Tarefa { id: number; nome: string; pilha: (Valor | Iterador)[]; quadros: Quadro[]; ciclos: RegistroCiclo[]; tentativas: Tentativa[]; esperando: string | null; terminada: boolean }
 export interface EventoSinal { passo: number; de: string; frequencia: string; valor: string; linha: number }
 
 const mulberry32 = (a: number) => () => {
@@ -53,6 +55,7 @@ export class VM {
   private pilha: (Valor | Iterador)[] = [];
   private quadros: Quadro[] = [];
   private ciclos: RegistroCiclo[] = [];
+  private tentativas: Tentativa[] = [];
   private tarefas: Tarefa[] = [];
   private tarefa!: Tarefa;
   private canais = new Map<string, Valor[]>();
@@ -106,7 +109,7 @@ export class VM {
   }
 
   private novaTarefa(nome: string, quadro: Quadro): Tarefa {
-    const t: Tarefa = { id: this.tarefas.length, nome, pilha: [], quadros: [quadro], ciclos: [], esperando: null, terminada: false };
+    const t: Tarefa = { id: this.tarefas.length, nome, pilha: [], quadros: [quadro], ciclos: [], tentativas: [], esperando: null, terminada: false };
     this.tarefas.push(t);
     return t;
   }
@@ -116,12 +119,37 @@ export class VM {
     this.pilha = t.pilha;
     this.quadros = t.quadros;
     this.ciclos = t.ciclos;
+    this.tentativas = t.tentativas;
   }
 
-  private erro(msg: string): never { throw new ErroEspiral('execucao', msg, this.linha); }
+  private erro(msg: string, fatal = false): never { throw new ErroEspiral('execucao', msg, this.linha, fatal); }
 
   /** Executa até a pilha de quadros ficar menor que `ate` (permite chamadas reentrantes das nativas). */
   private rodar(ate: number): Valor {
+    while (true) {
+      try { return this.executarQuadros(ate); } catch (e) { if (!this.capturar(e, ate)) throw e; }
+    }
+  }
+
+  /**
+   * Leva a execução para o `capturar` do `tentar` mais interno. Se ele estiver num quadro abaixo de `ate`,
+   * quem trata é o `rodar` de fora, depois que a nativa no meio do caminho for desfeita.
+   */
+  private capturar(e: unknown, ate: number): boolean {
+    const t = this.tentativas[this.tentativas.length - 1];
+    if (!t || t.quadro < ate - 1 || !(e instanceof ErroEspiral) || e.fatal) return false;
+    this.tentativas.pop();
+    this.ciclos.length = t.ciclos;
+    this.quadros.length = t.quadro + 1;
+    this.pilha.length = t.altura;
+    this.pilha.push({ tipo: 'objeto', campos: new Map<string, Valor>([['mensagem', e.mensagemCurta], ['linha', e.linha]]) });
+    const q = this.quadros[t.quadro];
+    q.amb = t.amb;
+    q.ip = t.captura;
+    return true;
+  }
+
+  private executarQuadros(ate: number): Valor {
     let retorno: Valor = null;
     while (this.quadros.length >= ate) {
       if (ate === 1 && this.profundidadeNativa === 0 && this.fatia <= 0 && this.tarefas.length > 1) { this.motivo = 'pausa'; return null; }
@@ -193,6 +221,7 @@ export class VM {
           const fim = this.quadros.pop()!;
           this.pilha.length = fim.base;
           while (this.ciclos.length && this.ciclos[this.ciclos.length - 1].quadro >= this.quadros.length) this.ciclos.pop();
+          while (this.tentativas.length && this.tentativas[this.tentativas.length - 1].quadro >= this.quadros.length) this.tentativas.pop();
           if (this.quadros.length >= ate) this.pilha.push(retorno);
           break;
         }
@@ -264,8 +293,12 @@ export class VM {
           this.novaTarefa(`${f.proto.nome}#${this.tarefas.length}`, { proto: f.proto, ip: 0, amb, base: 0 });
           break;
         }
+        case 'TENTAR':
+          this.tentativas.push({ quadro: this.quadros.length - 1, captura: ins.a as number, altura: this.pilha.length, ciclos: this.ciclos.length, amb: q.amb });
+          break;
+        case 'FIM_TENTAR': this.tentativas.pop(); break;
         case 'CICLO_ENTRAR':
-          this.ciclos.push({ quadro: this.quadros.length - 1, fimVolta: ins.a as number, saida: ins.b as number, numero: 0, altura: this.pilha.length, fora: q.amb, passos: 0, linha: ins.linha });
+          this.ciclos.push({ quadro: this.quadros.length - 1, fimVolta: ins.a as number, saida: ins.b as number, numero: 0, altura: this.pilha.length, fora: q.amb, passos: 0, linha: ins.linha, tentativas: this.tentativas.length });
           break;
         case 'CICLO_VOLTA': {
           const c = this.cicloAtual();
@@ -314,7 +347,7 @@ export class VM {
   }
 
   private aoMudarDeLinha(linha: number) {
-    if (++this.contador > this.op.maxPassos) this.erro(`o programa passou de ${this.op.maxPassos.toLocaleString('pt-BR')} passos; talvez haja um laço infinito`);
+    if (++this.contador > this.op.maxPassos) this.erro(`o programa passou de ${this.op.maxPassos.toLocaleString('pt-BR')} passos; talvez haja um laço infinito`, true);
     const c = this.ciclos[this.ciclos.length - 1];
     if (c && ++c.passos > this.op.passosPorCiclo) {
       this.saida.push(`☀ O sol explodiu no ciclo ${c.numero}: a volta passou de ${this.op.passosPorCiclo.toLocaleString('pt-BR')} passos.`);
@@ -353,6 +386,7 @@ export class VM {
     this.ciclos.length = this.ciclos.indexOf(c) + 1;
     this.quadros.length = c.quadro + 1;
     this.pilha.length = c.altura;
+    this.tentativas.length = c.tentativas;
     return c;
   }
 

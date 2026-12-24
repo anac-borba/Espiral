@@ -73,6 +73,20 @@ mostrar(sintonizar "descobertas")      # espera a primeira resposta
 
 Por trás, cada função transmitida é uma tarefa com a própria pilha, e a máquina virtual alterna entre elas a cada poucas instruções (concorrência cooperativa). `sintonizar` faz a tarefa dormir até alguém emitir na frequência. Se todas ficarem esperando, o programa avisa: `silêncio no sistema solar`.
 
+### Erros
+
+`tentar` executa um bloco e, se algo der errado, continua no `capturar` em vez de encerrar o programa.
+
+```
+tentar
+  distancia = numero("estática")
+capturar erro
+  mostrar("Linha {erro.linha}: {erro.mensagem}")
+fim
+```
+
+O nome depois de `capturar` é opcional. `supernova` e `escapar` não são erros e atravessam o bloco normalmente. O limite total de passos e o `silêncio no sistema solar` sempre encerram o programa.
+
 ### O resto
 
 Sintaxe com blocos terminados em `fim`, como Lua, e palavras-chave em português, com ou sem acento (`senão` ou `senao`).
@@ -119,7 +133,7 @@ código → léxico → parser → árvore sintática → compilador → bytecod
 
 Além da máquina virtual, a parte numérica da linguagem compila direto para **WebAssembly binário** ([`src/wasm.ts`](src/wasm.ts)), sem nenhuma biblioteca: o compilador escreve os bytes do módulo (tipos, importações, funções, memória para os textos de `mostrar`). Funções, recursão, `se`, `enquanto`, `para`, `parar`, `continuar` e as funções de matemática da biblioteca padrão viram código nativo. Os erros da VM (divisão por zero, passo zero, raiz de negativo e laço infinito, por um contador de passos) também são detectados, com a mesma mensagem.
 
-O que ainda não é compilado (textos guardados em variáveis, listas, objetos, ciclos, valores quânticos, sinais) é recusado com o motivo e a linha, e o programa roda na VM. Os testes rodam cada programa nos dois e exigem saída idêntica.
+O que ainda não é compilado (textos guardados em variáveis, listas, objetos, ciclos, valores quânticos, sinais, `tentar`) é recusado com o motivo e a linha, e o programa roda na VM. Os testes rodam cada programa nos dois e exigem saída idêntica.
 
 | Programa | VM | WebAssembly | Mais rápido |
 | --- | --- | --- | --- |
@@ -154,7 +168,7 @@ npm run build && python3 -m http.server -d web 8000   # playground em http://loc
 
 As mensagens de erro e os avisos também existem em inglês: com `--en` ou `LANG=en_US` no terminal, e automaticamente no VS Code quando ele está em inglês. Um teste confere que toda mensagem que os testes provocam tem tradução.
 
-Exemplos em [`exemplos/`](exemplos): sistema solar (loop temporal), lua quântica (superposição), sinais (sondas em paralelo), tradutor (funções e textos) e Fibonacci (recursão com memória).
+Exemplos em [`exemplos/`](exemplos): sistema solar (loop temporal), lua quântica (superposição), sinais (sondas em paralelo), tradutor (funções e textos), Fibonacci (recursão com memória) e tentar (tratamento de erros).
 
 ## Decisões técnicas
 

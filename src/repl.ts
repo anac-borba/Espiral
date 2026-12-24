@@ -10,7 +10,7 @@ export function blocosAbertos(fonte: string): number {
   for (const bruta of fonte.split('\n')) {
     const l = bruta.replace(/#.*$/, '').replace(/"(?:\\.|[^"\\])*"/g, '""').trim();
     const palavras = l.split(/[^\p{L}_]+/u).filter(Boolean).map((w) => w.normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
-    if (['se', 'enquanto', 'para', 'ciclo'].includes(palavras[0])) n++;
+    if (['se', 'enquanto', 'para', 'ciclo', 'tentar'].includes(palavras[0])) n++;
     if (/\bfunc\b/.test(l) && !l.includes('=>')) n++;
     n -= palavras.filter((w) => w === 'fim').length;
   }

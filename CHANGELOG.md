@@ -2,6 +2,11 @@
 
 Todas as versões do projeto, da mais nova para a mais antiga.
 
+## Próxima versão
+
+- Tratamento de erros: `tentar ... capturar erro ... fim`, com `erro.mensagem` e `erro.linha`. `supernova` e `escapar` atravessam o bloco.
+- `tentar` e `capturar` agora são palavras reservadas e não podem mais ser nomes de variáveis ou funções.
+
 ## 1.2.0 — 23/12/2026
 
 - Mensagens de erro e avisos em inglês: `--en` ou `LANG=en_US` no terminal e automático no VS Code em inglês, com dicas como "Did you mean...?".
