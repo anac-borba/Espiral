@@ -20,6 +20,17 @@ export interface Opcoes {
   /** Gravar cada passo para o depurador que volta no tempo. */
   gravar?: boolean;
   maxGravacoes?: number;
+  /** Chamada a cada linha escrita, para quem mostra a saída enquanto o programa roda. */
+  aoEscrever?: (linha: string) => void;
+  /** Responde a `perguntar` na hora. Nulo quando não há mais respostas. */
+  perguntar?: (texto: string) => string | null;
+  /** Respostas já conhecidas, na ordem. Quando acabam, a execução para com `PerguntaPendente`. */
+  respostas?: (string | null)[];
+}
+
+/** O programa parou em um `perguntar` ainda sem resposta. */
+export class PerguntaPendente extends Error {
+  constructor(public readonly texto: string) { super(texto); }
 }
 
 /** Um instante da execução, como o depurador mostra. */
@@ -67,7 +78,10 @@ export class VM {
   private sortear: () => number;
   private linha = 0;
   private contador = 0;
-  private op: Required<Opcoes>;
+  private arquivo: string | null = null;
+  private respondidas = 0;
+  private modulos = new Map<string, { amb: Ambiente; pronto: boolean }>();
+  private op: Opcoes & Required<Pick<Opcoes, 'semente' | 'passosPorCiclo' | 'maxCiclos' | 'maxPassos' | 'gravar' | 'maxGravacoes'>>;
 
   readonly saida: string[] = [];
   readonly passos: Passo[] = [];
@@ -97,6 +111,7 @@ export class VM {
         this.ativar(main);
         const q = main.quadros[main.quadros.length - 1];
         this.linha = q.proto.codigo[q.ip].linha || this.linha;
+        this.arquivo = q.proto.arquivo;
         this.erro(`silêncio no sistema solar: tudo está sintonizado esperando, e ninguém vai emitir. O programa principal espera a frequência "${main.esperando}"`);
       }
       const t = prontas[vez++ % prontas.length];
@@ -122,7 +137,12 @@ export class VM {
     this.tentativas = t.tentativas;
   }
 
-  private erro(msg: string, fatal = false): never { throw new ErroEspiral('execucao', msg, this.linha, fatal); }
+  private erro(msg: string, fatal = false): never { throw new ErroEspiral('execucao', msg, this.linha, fatal, this.arquivo); }
+
+  private escrever(linha: string) {
+    this.saida.push(linha);
+    this.op.aoEscrever?.(linha);
+  }
 
   /** Executa até a pilha de quadros ficar menor que `ate` (permite chamadas reentrantes das nativas). */
   private rodar(ate: number): Valor {
@@ -156,6 +176,7 @@ export class VM {
       const q = this.quadros[this.quadros.length - 1];
       const ins: Op = q.proto.codigo[q.ip++];
       this.linha = ins.linha || this.linha;
+      this.arquivo = q.proto.arquivo;
       switch (ins.op) {
         case 'LINHA': this.fatia--; this.aoMudarDeLinha(ins.a as number); break;
         case 'CONST': this.pilha.push(q.proto.constantes[ins.a as number]); break;
@@ -293,6 +314,20 @@ export class VM {
           this.novaTarefa(`${f.proto.nome}#${this.tarefas.length}`, { proto: f.proto, ip: 0, amb, base: 0 });
           break;
         }
+        case 'IMPORTAR': {
+          const { id, proto } = q.proto.importa!.get(ins.a as string)!;
+          if (this.modulos.get(id)?.pronto) { this.pilha.push(null); break; }
+          const amb = new Ambiente();
+          this.modulos.set(id, { amb, pronto: false });
+          this.quadros.push({ proto, ip: 0, amb, base: this.pilha.length });
+          break;
+        }
+        case 'TRAZER': {
+          const { id, nomes } = q.proto.importa!.get(ins.a as string)!, m = this.modulos.get(id)!;
+          m.pronto = true;
+          for (const nome of nomes) q.amb.vars.set(nome, m.amb.vars.get(nome)!);
+          break;
+        }
         case 'TENTAR':
           this.tentativas.push({ quadro: this.quadros.length - 1, captura: ins.a as number, altura: this.pilha.length, ciclos: this.ciclos.length, amb: q.amb });
           break;
@@ -350,11 +385,11 @@ export class VM {
     if (++this.contador > this.op.maxPassos) this.erro(`o programa passou de ${this.op.maxPassos.toLocaleString('pt-BR')} passos; talvez haja um laço infinito`, true);
     const c = this.ciclos[this.ciclos.length - 1];
     if (c && ++c.passos > this.op.passosPorCiclo) {
-      this.saida.push(`☀ O sol explodiu no ciclo ${c.numero}: a volta passou de ${this.op.passosPorCiclo.toLocaleString('pt-BR')} passos.`);
+      this.escrever(`☀ O sol explodiu no ciclo ${c.numero}: a volta passou de ${this.op.passosPorCiclo.toLocaleString('pt-BR')} passos.`);
       this.supernova('sol');
       return;
     }
-    if (!this.op.gravar) return;
+    if (!this.op.gravar || this.arquivo) return;
     if (this.passos.length >= this.op.maxGravacoes) { this.truncado = true; return; }
     const q = this.quadros[this.quadros.length - 1];
     this.passos.push({ n: this.contador, linha, tarefa: this.tarefa.nome, ciclo: c?.numero ?? 0, funcao: q.proto.nome, vars: this.fotografar(q.amb), saida: this.saida.length });
@@ -572,7 +607,15 @@ export class VM {
       if (!vs.length) this.erro(`${f}() precisa de pelo menos um número`);
       return vs.map((v) => num(v, f));
     };
-    def('mostrar', (args) => { this.saida.push(args.map((a) => formatar(a)).join(' ')); return null; });
+    def('mostrar', (args) => { this.escrever(args.map((a) => formatar(a)).join(' ')); return null; });
+    def('perguntar', (args) => {
+      const texto = args.map((a) => formatar(a)).join(' '), { perguntar, respostas } = this.op;
+      if (respostas && this.respondidas >= respostas.length) throw new PerguntaPendente(texto);
+      const r = respostas ? respostas[this.respondidas++] : perguntar?.(texto) ?? null;
+      if (r === null) this.erro('perguntar() ficou sem resposta');
+      if (respostas) this.escrever(texto + (texto && !/\s$/.test(texto) ? ' ' : '') + r);
+      return r;
+    });
     def('tamanho', ([v]) => {
       if (typeof v === 'string') return [...v].length;
       if (ehObjeto(v) && v.tipo === 'lista') return v.itens.length;

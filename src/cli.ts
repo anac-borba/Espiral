@@ -1,8 +1,11 @@
 import { readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { verificar } from './analise.ts';
+import { leitorDeDisco } from './arquivos.ts';
 import { formatar } from './formatador.ts';
-import { executar, executarWasm } from './index.ts';
+import { desmontar, ErroEspiral, executar, executarWasm, ligar } from './index.ts';
 import { traduzir, type Idioma } from './ingles.ts';
+import { perguntarNoTerminal } from './perguntar.ts';
 import { iniciarRepl } from './repl.ts';
 
 const todos = process.argv.slice(2);
@@ -12,10 +15,16 @@ const ler = (f?: string) => {
   if (!f) { console.error('Faltou o arquivo .esp'); process.exit(2); }
   return readFileSync(f, 'utf8');
 };
+const origem = (f: string) => ({ arquivo: resolve(f), ler: leitorDeDisco(resolve(f)) });
+/** Roda na máquina virtual, mostrando cada linha na hora em que o programa a escreve. */
+function rodar(f: string, semente?: number) {
+  const r = executar(ler(f), { ...origem(f), gravar: false, semente: semente ?? 22, aoEscrever: (l) => console.log(l), perguntar: perguntarNoTerminal });
+  if (r.erro) { console.error('\n' + r.erro.em(idioma)); process.exit(1); }
+}
 
 if (!args.length) iniciarRepl();
 else if (args[0] === 'verificar') {
-  const ds = verificar(ler(args[1]));
+  const ds = verificar(ler(args[1]), origem(args[1]));
   for (const d of ds) console.log(`${args[1]}:${d.linha}: ${d.gravidade === 'erro' ? (idioma === 'en' ? 'error' : 'erro') : idioma === 'en' ? 'warning' : 'aviso'}: ${traduzir(d.mensagem, idioma)}`);
   if (!ds.length) console.log(idioma === 'en' ? 'No problems found.' : 'Nenhum problema encontrado.');
   process.exit(ds.some((d) => d.gravidade === 'erro') ? 1 : 0);
@@ -27,17 +36,15 @@ else if (args[0] === 'verificar') {
   const w = await executarWasm(ler(args[0]));
   if (!w.compilado) {
     console.error(`Não deu para compilar para WebAssembly (linha ${w.linha}: ${w.motivo}); rodando na VM.`);
-    const r = executar(ler(args[0]), { gravar: false });
-    for (const linha of r.saida) console.log(linha);
-    if (r.erro) { console.error('\n' + r.erro.em(idioma)); process.exit(1); }
+    rodar(args[0]);
   } else {
     for (const linha of w.saida) console.log(linha);
     if (w.erro) { console.error('\n' + w.erro); process.exit(1); }
   }
 } else {
   const i = args.indexOf('--semente');
-  const r = executar(ler(args[0]), { gravar: false, semente: i >= 0 ? Number(args[i + 1]) : 22 });
-  if (args.includes('--bytecode')) console.log(r.bytecode + '\n');
-  for (const linha of r.saida) console.log(linha);
-  if (r.erro) { console.error('\n' + r.erro.em(idioma)); process.exit(1); }
+  if (args.includes('--bytecode')) {
+    try { console.log(desmontar(ligar(ler(args[0]), origem(args[0])).proto) + '\n'); } catch (e) { if (!(e instanceof ErroEspiral)) throw e; }
+  }
+  rodar(args[0], i >= 0 ? Number(args[i + 1]) : undefined);
 }

@@ -88,6 +88,16 @@ export class Parser {
           return { tipo: 'ciclo', ate, corpo, linha };
         }
         case 'tentar': return this.tentar();
+        case 'importar': {
+          this.avancar();
+          const partes = this.eh('texto') ? interpolar(this.atual.valor, linha) : [];
+          const caminho = partes[0];
+          if (partes.length !== 1 || typeof caminho !== 'string' || !caminho.endsWith('.esp'))
+            this.erro('"importar" precisa do nome de um arquivo .esp entre aspas, como importar "planetas.esp"', t);
+          this.avancar();
+          this.fimDeInstrucao();
+          return { tipo: 'importar', caminho, linha };
+        }
         case 'func':
           if (this.espiar().tipo === 'nome') {
             this.avancar();

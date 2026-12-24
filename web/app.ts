@@ -1,4 +1,4 @@
-import { executar, executarWasm, Parser, type Resultado } from '../src/index.ts';
+import { executar, executarPerguntando, executarWasm, Parser, type Leitor, type Resultado } from '../src/index.ts';
 import { desenharEspiral, type Desenho } from '../src/espiral.ts';
 import { PALAVRAS } from '../src/lexico.ts';
 import { MISSOES, verificarMissao } from '../src/expedicao.ts';
@@ -6,12 +6,17 @@ import sistemaSolar from '../exemplos/sistema-solar.esp';
 import luaQuantica from '../exemplos/lua-quantica.esp';
 import tradutor from '../exemplos/tradutor.esp';
 import fibonacci from '../exemplos/fibonacci.esp';
+import viagem from '../exemplos/viagem.esp';
+import planetas from '../exemplos/planetas.esp';
 
-const EXEMPLOS: [string, string][] = [
-  ['sistema-solar.esp', sistemaSolar],
-  ['lua-quantica.esp', luaQuantica],
-  ['fibonacci.esp', fibonacci],
-  ['tradutor.esp', tradutor],
+interface Aba { nome: string; fonte: string }
+/** O primeiro arquivo de cada exemplo é o programa principal; os outros são importados por ele. */
+const EXEMPLOS: Aba[][] = [
+  [{ nome: 'sistema-solar.esp', fonte: sistemaSolar }],
+  [{ nome: 'lua-quantica.esp', fonte: luaQuantica }],
+  [{ nome: 'viagem.esp', fonte: viagem }, { nome: 'planetas.esp', fonte: planetas }],
+  [{ nome: 'fibonacci.esp', fonte: fibonacci }],
+  [{ nome: 'tradutor.esp', fonte: tradutor }],
 ];
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -37,6 +42,41 @@ function atualizarRealce() {
   realce.innerHTML = colorir(codigo.value);
   codigo.style.height = '0';
   codigo.style.height = codigo.scrollHeight + 'px';
+}
+
+let arquivos: Aba[] = [{ nome: 'programa.esp', fonte: '' }], aberta = 0;
+const lerAba: Leitor = (caminho) => {
+  const nome = caminho.replace(/^\.\//, ''), a = arquivos.find((x) => x.nome === nome);
+  return a ? { id: a.nome, nome: a.nome, fonte: a.fonte } : null;
+};
+function desenharAbas() {
+  const abas = $('abas');
+  abas.innerHTML = '';
+  const botao = (texto: string, titulo: string, acao: () => void) => {
+    const b = document.createElement('button');
+    b.textContent = texto; b.title = titulo; b.onclick = acao;
+    abas.append(b);
+    return b;
+  };
+  arquivos.forEach((a, i) => {
+    botao(a.nome, i ? 'Arquivo importado' : 'Programa principal', () => abrirAba(i)).classList.toggle('ativa', i === aberta);
+    if (i && i === aberta) botao('×', `Remover ${a.nome}`, () => { arquivos.splice(i, 1); abrirAba(0); }).setAttribute('aria-label', `Remover ${a.nome}`);
+  });
+  if (!expedicao) botao('+', 'Novo arquivo para importar', novaAba).setAttribute('aria-label', 'Novo arquivo');
+}
+function abrirAba(i: number) {
+  aberta = i;
+  codigo.value = arquivos[i].fonte;
+  atualizarRealce(); desenharAbas();
+}
+function novaAba() {
+  let nome = prompt('Nome do arquivo', 'modulo.esp')?.trim();
+  if (!nome) return;
+  if (!nome.endsWith('.esp')) nome += '.esp';
+  const existe = arquivos.findIndex((a) => a.nome === nome);
+  if (existe < 0) arquivos.push({ nome, fonte: '' });
+  abrirAba(existe < 0 ? arquivos.length - 1 : existe);
+  codigo.focus();
 }
 
 interface Grao { x: number; y: number; r: number; a: number; cor: number }
@@ -116,14 +156,38 @@ function pintar() {
   g.globalAlpha = 1;
 }
 
-let animacao = 0;
-function rodar() {
+/** Endereço com o código: um arquivo só fica em #c=, vários ficam em #p=. */
+const endereco = () => (arquivos.length === 1 ? '#c=' + codificar(arquivos[0].fonte) : '#p=' + codificar(JSON.stringify(arquivos.map((a) => [a.nome, a.fonte]))));
+
+let animacao = 0, execucao = 0;
+/** Mostra a pergunta embaixo da saída e espera a resposta. Se outro programa começar antes, a promessa fica sem resposta. */
+function perguntar(texto: string, ate: Resultado): Promise<string | null> {
+  saida.classList.remove('erro', 'ok');
+  saida.innerHTML = ate.saida.map(esc).join('\n');
+  const f = document.createElement('form'), rotulo = document.createElement('label'), campo = document.createElement('input'), ok = document.createElement('button');
+  f.id = 'pergunta'; campo.id = 'resposta'; campo.autocomplete = 'off';
+  rotulo.htmlFor = 'resposta'; rotulo.textContent = texto || 'Resposta:';
+  ok.textContent = 'Responder';
+  f.append(rotulo, campo, ok); saida.append(f);
+  saida.scrollTop = saida.scrollHeight;
+  campo.focus({ preventScroll: true });
+  return new Promise((responder) => { f.onsubmit = (e) => { e.preventDefault(); responder(campo.value); }; });
+}
+
+async function rodar() {
+  const vez = ++execucao;
   cancelAnimationFrame(animacao);
-  const fonte = codigo.value;
-  if (!expedicao) history.replaceState(null, '', '#c=' + codificar(fonte));
+  const fonte = arquivos[0].fonte;
+  if (!expedicao) history.replaceState(null, '', endereco());
   try { desenho = desenharEspiral(Parser.analisar(fonte)); prepararPo(); } catch { desenho = null; graos = []; }
   if (expedicao) return verificar(fonte);
-  const r = executar(fonte);
+  const origem = { arquivo: arquivos[0].nome, ler: lerAba };
+  let r = executar(fonte, { ...origem, respostas: [] });
+  if (r.pergunta !== null) {
+    pintar();
+    r = await executarPerguntando(fonte, origem, perguntar);
+    if (vez !== execucao) return;
+  }
   saida.classList.remove('ok');
   saida.classList.toggle('erro', !!r.erro);
   const linhas = r.saida.map(esc).join('\n');
@@ -135,7 +199,8 @@ function rodar() {
 }
 
 async function rodarWasm() {
-  const fonte = codigo.value;
+  execucao++;
+  const fonte = arquivos[0].fonte;
   const fmt = (ms: number) => (ms < 10 ? ms.toFixed(1) : ms.toFixed(0)).replace('.', ',') + ' ms';
   let t = performance.now();
   const vm = executar(fonte, { gravar: false });
@@ -244,8 +309,8 @@ function abrirMissao(i: number) {
   $('m-historia').textContent = m.historia;
   $('m-objetivo').textContent = m.objetivo;
   $('m-dica-txt').textContent = m.dica; $('m-dica-txt').hidden = true;
-  $('nome').textContent = `${m.id}.esp`;
-  codigo.value = m.codigoInicial; atualizarRealce();
+  execucao++;
+  arquivos = [{ nome: `${m.id}.esp`, fonte: m.codigoInicial }]; abrirAba(0);
   saida.className = ''; saida.innerHTML = '<span class="meta">Escreva o código e clique em Verificar.</span>';
   try { desenho = desenharEspiral(Parser.analisar(codigo.value)); } catch { desenho = null; }
   prepararPo(); aceso.clear(); pintar();
@@ -280,7 +345,7 @@ function alternarModo() {
   if (expedicao) {
     const proxima = MISSOES.findIndex((m) => !feitas.includes(m.id));
     abrirMissao(proxima < 0 ? MISSOES.length - 1 : proxima);
-  } else { $('diario').hidden = true; carregar(...EXEMPLOS[exemplo]); }
+  } else { $('diario').hidden = true; carregar(EXEMPLOS[exemplo]); }
 }
 $('modo').onclick = alternarModo;
 $('m-dica').onclick = () => { $('m-dica-txt').hidden = !$('m-dica-txt').hidden; };
@@ -300,23 +365,24 @@ function aviso(texto: string) {
 }
 
 let exemplo = 0;
-function carregar(nome: string, fonte: string) {
-  $('nome').textContent = nome; codigo.value = fonte; atualizarRealce(); rodar();
+function carregar(abas: Aba[]) {
+  arquivos = abas.map((a) => ({ ...a })); abrirAba(0); void rodar();
 }
-codigo.addEventListener('input', atualizarRealce);
+const guardar = () => { arquivos[aberta].fonte = codigo.value; atualizarRealce(); };
+codigo.addEventListener('input', guardar);
 codigo.addEventListener('keydown', (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); rodar(); }
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); void rodar(); }
   if (e.key === 'Tab') {
     e.preventDefault();
     const i = codigo.selectionStart;
-    codigo.setRangeText('  ', i, codigo.selectionEnd, 'end'); atualizarRealce();
+    codigo.setRangeText('  ', i, codigo.selectionEnd, 'end'); guardar();
   }
 });
-$('rodar').onclick = rodar;
+$('rodar').onclick = () => { void rodar(); };
 $('wasm').onclick = () => { void rodarWasm(); };
-$('exemplo').onclick = () => { exemplo = (exemplo + 1) % EXEMPLOS.length; carregar(...EXEMPLOS[exemplo]); };
+$('exemplo').onclick = () => { exemplo = (exemplo + 1) % EXEMPLOS.length; carregar(EXEMPLOS[exemplo]); };
 $('compartilhar').onclick = async () => {
-  const url = location.origin + location.pathname + '#c=' + codificar(codigo.value);
+  const url = location.origin + location.pathname + endereco();
   try { await navigator.clipboard.writeText(url); aviso('Link copiado'); } catch { history.replaceState(null, '', url); aviso('Link na barra de endereço'); }
 };
 $('tema').onclick = () => {
@@ -328,6 +394,15 @@ $('tema').onclick = () => {
 addEventListener('resize', ajustarCanvas);
 
 if (location.hash === '#expedicao') queueMicrotask(alternarModo);
-const compartilhado = location.hash.startsWith('#c=') ? (() => { try { return decodificar(location.hash.slice(3)); } catch { return null; } })() : null;
+function abasDoEndereco(): Aba[] | null {
+  const [tipo, dados] = [location.hash.slice(0, 3), location.hash.slice(3)];
+  try {
+    if (tipo === '#c=') return [{ nome: 'compartilhado.esp', fonte: decodificar(dados) }];
+    if (tipo !== '#p=') return null;
+    const lista = JSON.parse(decodificar(dados)) as [string, string][];
+    return lista.length ? lista.map(([nome, fonte]) => ({ nome: String(nome), fonte: String(fonte) })) : null;
+  } catch { return null; }
+}
+const compartilhado = abasDoEndereco();
 ajustarCanvas();
-if (compartilhado) carregar('compartilhado.esp', compartilhado); else carregar(...EXEMPLOS[0]);
+carregar(compartilhado ?? EXEMPLOS[0]);

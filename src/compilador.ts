@@ -17,6 +17,10 @@ export interface Proto {
   codigo: Op[];
   constantes: Valor[];
   protos: Proto[];
+  /** Nome do arquivo importado de onde a função veio; nulo no programa principal. */
+  arquivo: string | null;
+  /** Arquivos que este importa, pelo caminho escrito no código. */
+  importa?: Map<string, { id: string; proto: Proto; nomes: string[] }>;
 }
 
 type Laco = { tipo: 'enquanto' | 'paraEm' | 'paraIntervalo'; quebras: number[]; continuacoes: number[]; tentativas: number };
@@ -33,14 +37,16 @@ export class Compilador {
   private dentroDeFuncao: boolean;
   private temporarios = 0;
 
-  private constructor(nome: string, params: string[], dentroDeFuncao: boolean) {
-    this.proto = { nome, params, codigo: [], constantes: [], protos: [] };
+  private constructor(nome: string, params: string[], dentroDeFuncao: boolean, private arquivo: string | null) {
+    this.proto = { nome, params, codigo: [], constantes: [], protos: [], arquivo };
     this.dentroDeFuncao = dentroDeFuncao;
   }
 
-  static compilar(programa: Programa): Proto {
-    const c = new Compilador('principal', [], false);
-    c.instrucoes(programa.corpo);
+  static compilar(programa: Programa, arquivo: string | null = null): Proto {
+    const c = new Compilador('principal', [], false, arquivo);
+    for (const s of programa.corpo) {
+      if (s.tipo === 'importar') c.importar(s); else c.instrucao(s);
+    }
     c.emitir('CONST', c.constante(null), undefined, 0);
     c.emitir('RETORNAR', undefined, undefined, 0);
     return c.proto;
@@ -61,6 +67,13 @@ export class Compilador {
   private erro(msg: string, linha: number): never { throw new ErroEspiral('sintaxe', msg, linha); }
 
   private instrucoes(lista: Instr[]) { for (const i of lista) this.instrucao(i); }
+
+  private importar(s: Extract<Instr, { tipo: 'importar' }>) {
+    this.emitir('LINHA', s.linha, undefined, s.linha);
+    this.emitir('IMPORTAR', s.caminho, undefined, s.linha);
+    this.emitir('DESCARTAR', undefined, undefined, s.linha);
+    this.emitir('TRAZER', s.caminho, undefined, s.linha);
+  }
 
   private instrucao(s: Instr) {
     this.emitir('LINHA', s.linha, undefined, s.linha);
@@ -153,6 +166,7 @@ export class Compilador {
         this.proto.codigo[entrar].b = sair;
         return;
       }
+      case 'importar': this.erro('"importar" só pode ser usado fora de blocos e funções', s.linha);
       case 'tentar': {
         const tentar = this.emitir('TENTAR', 0, undefined, s.linha);
         this.tentativas++;
@@ -239,7 +253,7 @@ export class Compilador {
   }
 
   private funcao(f: Extract<Expr, { tipo: 'funcao' }>) {
-    const c = new Compilador(f.nome ?? 'anônima', f.params, true);
+    const c = new Compilador(f.nome ?? 'anônima', f.params, true, this.arquivo);
     c.temporarios = this.temporarios + 1000;
     c.instrucoes(f.corpo);
     c.emitir('CONST', c.constante(null), undefined, f.linha);

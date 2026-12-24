@@ -5,7 +5,11 @@ Todas as versões do projeto, da mais nova para a mais antiga.
 ## Próxima versão
 
 - Tratamento de erros: `tentar ... capturar erro ... fim`, com `erro.mensagem` e `erro.linha`. `supernova` e `escapar` atravessam o bloco.
-- `tentar` e `capturar` agora são palavras reservadas e não podem mais ser nomes de variáveis ou funções.
+- `importar "arquivo.esp"` traz as funções e variáveis de outro arquivo. Erros dizem em que arquivo aconteceram.
+- `perguntar("Seu nome?")` espera uma resposta, no terminal, no playground e no VS Code.
+- Playground com vários arquivos em abas, também nos links compartilhados.
+- O terminal mostra cada linha na hora em que o programa a escreve.
+- `tentar`, `capturar` e `importar` agora são palavras reservadas e não podem mais ser nomes de variáveis ou funções.
 
 ## 1.2.0 — 23/12/2026
 

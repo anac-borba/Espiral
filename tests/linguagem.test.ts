@@ -1,8 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { leitorDeDisco } from '../src/arquivos.ts';
 import { executar } from '../src/index.ts';
 
+const origem = (f: string) => ({ arquivo: resolve('exemplos', f), ler: leitorDeDisco(resolve('exemplos', f)) });
 const rodar = (codigo: string, opcoes = {}) => {
   const r = executar(codigo, opcoes);
   if (r.erro) throw r.erro;
@@ -155,7 +158,8 @@ test('gravação dos passos para o depurador', () => {
 
 test('todos os exemplos rodam sem erro', () => {
   for (const f of readdirSync('exemplos')) {
-    const r = executar(readFileSync(`exemplos/${f}`, 'utf8'));
+    const r = executar(readFileSync(`exemplos/${f}`, 'utf8'), { ...origem(f), respostas: ['Ana', 'rápido', '250'] });
+    assert.equal(r.pergunta, null, f);
     assert.equal(r.erro, null, `${f}: ${r.erro?.message}`);
     assert.ok(r.saida.length > 0, f);
   }

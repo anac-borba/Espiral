@@ -1,12 +1,13 @@
 import { talvez } from './sugestao.ts';
 import type { Expr, Instr, Programa } from './ast.ts';
 import { Compilador } from './compilador.ts';
+import { ligar, nomesOferecidos, type Modulo, type Origem } from './modulos.ts';
 import { ErroEspiral } from './erros.ts';
 import { PALAVRAS, tokenizar } from './lexico.ts';
 import { Parser } from './parser.ts';
 
 export interface Diagnostico { linha: number; mensagem: string; gravidade: 'erro' | 'aviso' }
-export interface Simbolo { nome: string; tipo: 'funcao' | 'variavel' | 'lembrado' | 'parametro'; linha: number; detalhe: string }
+export interface Simbolo { nome: string; tipo: 'funcao' | 'variavel' | 'lembrado' | 'parametro'; linha: number; detalhe: string; importadoDe?: string }
 
 type Tipo =
   | { k: 'numero' | 'texto' | 'logico' | 'nulo' | '?' }
@@ -45,6 +46,7 @@ function unir(a: Tipo, b: Tipo): Tipo {
 export const NATIVAS: Record<string, { ret: Tipo; doc: string; params: string }> = {
   mostrar: { ret: T.nulo, params: '...valores', doc: 'Escreve os valores na saída, separados por espaço.' },
   tamanho: { ret: T.numero, params: 'valor', doc: 'Quantidade de itens de uma lista, letras de um texto, campos de um objeto ou possibilidades de um valor quântico.' },
+  perguntar: { ret: T.texto, params: 'pergunta', doc: 'Mostra a pergunta, espera a resposta de quem usa o programa e a devolve como texto.' },
   texto: { ret: T.texto, params: 'valor', doc: 'Converte qualquer valor em texto.' },
   inspecionar: { ret: T.texto, params: 'valor', doc: 'Texto que mostra o valor como no código: textos aparecem entre aspas.' },
   numero: { ret: T.numero, params: 'valor', doc: 'Converte um texto em número. Aceita vírgula decimal.' },
@@ -119,13 +121,14 @@ export const DOC_PALAVRAS: Record<string, string> = {
   sintonizar: 'Espera e recebe o próximo valor emitido numa frequência.',
   transmitir: 'Roda uma função em paralelo, como uma sonda: transmitir sonda("Mar").',
   func: 'Define uma função: func nome(a, b) ... fim, ou func(x) => expressão.',
+  importar: 'Roda outro arquivo uma vez e traz as funções e variáveis criadas nele: importar "planetas.esp". Fica fora de blocos.',
   retornar: 'Sai da função devolvendo um valor.',
   tentar: 'Executa o bloco e, se algo der errado, continua no "capturar" em vez de encerrar o programa.',
   capturar: 'O que fazer quando o "tentar" falha. "capturar erro" guarda o que aconteceu em erro.mensagem e erro.linha.',
   fim: 'Fecha um bloco.',
 };
 
-interface Info { tipo: Tipo; linha: number; tipoSimbolo: Simbolo['tipo']; doCiclo?: number }
+interface Info { tipo: Tipo; linha: number; tipoSimbolo: Simbolo['tipo']; importadoDe?: string }
 
 class Verificador {
   diagnosticos: Diagnostico[] = [];
@@ -134,6 +137,10 @@ class Verificador {
   private funcoesGlobais = new Map<string, { params: number; linha: number }>();
   private perdidas = new Map<string, number>();
   private dentroDeFuncao = 0;
+  /** Há um `importar` que não dá para seguir daqui, então um nome desconhecido pode ter vindo dele. */
+  private nomesIncertos = false;
+
+  constructor(private modulo: Modulo | null = null, private prontos = new Map<Modulo, Map<string, Tipo>>()) {}
 
   aviso(linha: number, mensagem: string) { this.diagnosticos.push({ linha, mensagem, gravidade: 'aviso' }); }
   erro(linha: number, mensagem: string) { this.diagnosticos.push({ linha, mensagem, gravidade: 'erro' }); }
@@ -151,12 +158,28 @@ class Verificador {
     this.escopos[onde].set(nome, info);
     this.perdidas.delete(nome);
     if (!this.simbolos.some((s) => s.nome === nome && s.linha === info.linha))
-      this.simbolos.push({ nome, tipo: info.tipoSimbolo, linha: info.linha, detalhe: nomeDoTipo(info.tipo) });
+      this.simbolos.push({ nome, tipo: info.tipoSimbolo, linha: info.linha, detalhe: nomeDoTipo(info.tipo), ...(info.importadoDe ? { importadoDe: info.importadoDe } : {}) });
   }
   private atribuir(nome: string, tipo: Tipo, linha: number) {
     const existente = this.procurar(nome);
     if (existente) { existente.tipo = unir(existente.tipo, tipo); return; }
     this.definir(nome, { tipo, linha, tipoSimbolo: tipo.k === 'funcao' ? 'funcao' : 'variavel' });
+  }
+
+  private importar(s: Extract<Instr, { tipo: 'importar' }>) {
+    const m = this.modulo?.importados.get(s.caminho);
+    if (!m) { this.nomesIncertos = true; return; }
+    for (const [nome, tipo] of this.oferecidos(m)) this.definir(nome, { tipo, linha: s.linha, tipoSimbolo: tipo.k === 'funcao' ? 'funcao' : 'variavel', importadoDe: s.caminho });
+  }
+  private oferecidos(m: Modulo): Map<string, Tipo> {
+    let tipos = this.prontos.get(m);
+    if (!tipos) {
+      const v = new Verificador(m, this.prontos);
+      v.programa(m.programa);
+      tipos = new Map(nomesOferecidos(m.programa).map((n) => [n, v.escopos[0].get(n)?.tipo ?? T.nada]));
+      this.prontos.set(m, tipos);
+    }
+    return tipos;
   }
 
   private bloco(instrs: Instr[]) { for (const s of instrs) this.instrucao(s); }
@@ -207,6 +230,7 @@ class Verificador {
         if (s.ate) this.condicao(s.ate, s.linha);
         return;
       }
+      case 'importar': this.importar(s); return;
       case 'tentar':
         this.bloco(s.corpo);
         if (s.nome) this.atribuir(s.nome, { k: 'objeto', campos: new Map([['mensagem', T.texto], ['linha', T.numero]]) }, s.linha);
@@ -290,7 +314,7 @@ class Verificador {
         }
         const perdida = this.perdidas.get(e.nome);
         if (perdida) this.erro(e.linha, `"${e.nome}" foi criada dentro do ciclo da linha ${perdida} e some no fim de cada volta; para ela sobreviver, use "lembrar"`);
-        else this.erro(e.linha, `a variável "${e.nome}" não existe aqui${talvez(e.nome, [...Object.keys(NATIVAS), ...this.funcoesGlobais.keys(), ...this.escopos.flatMap((m) => [...m.keys()])])}`);
+        else if (!this.nomesIncertos) this.erro(e.linha, `a variável "${e.nome}" não existe aqui${talvez(e.nome, [...Object.keys(NATIVAS), ...this.funcoesGlobais.keys(), ...this.escopos.flatMap((m) => [...m.keys()])])}`);
         return T.nada;
       }
       case 'lista': {
@@ -373,26 +397,39 @@ class Verificador {
 }
 
 /** Erros de sintaxe e de tipo, sem executar o programa. */
-export function verificar(fonte: string): Diagnostico[] {
-  let programa: Programa;
+export function verificar(fonte: string, origem: Origem = {}): Diagnostico[] {
+  let programa: Programa, modulo: Modulo | null = null;
   try {
     programa = Parser.analisar(fonte);
-    Compilador.compilar(programa);
+    if (origem.ler) modulo = ligar(fonte, origem); else Compilador.compilar(programa);
   } catch (e) {
+    if (e instanceof ErroEspiral && e.arquivo) return [{ linha: linhaDoImportar(fonte, origem, e.arquivo), mensagem: `há um erro na linha ${e.linha} de ${e.arquivo}: ${e.mensagemCurta}`, gravidade: 'erro' }];
     if (e instanceof ErroEspiral) return [{ linha: e.linha, mensagem: e.mensagemCurta, gravidade: 'erro' }];
     throw e;
   }
-  const v = new Verificador();
+  const v = new Verificador(modulo);
   v.programa(programa);
   const vistos = new Set<string>();
   return v.diagnosticos.filter((d) => { const k = `${d.linha}|${d.mensagem}`; if (vistos.has(k)) return false; vistos.add(k); return true; })
     .sort((a, b) => a.linha - b.linha);
 }
 
-export function simbolos(fonte: string): Simbolo[] {
+/** Linha do `importar` que leva, direta ou indiretamente, ao arquivo com erro. */
+function linhaDoImportar(fonte: string, origem: Origem, nome: string): number {
+  const importacoes = Parser.analisar(fonte).corpo.filter((s) => s.tipo === 'importar');
+  for (const s of importacoes) {
+    try { ligar(`importar ${JSON.stringify(s.caminho)}`, origem); } catch (e) { if (e instanceof ErroEspiral && e.arquivo === nome) return s.linha; }
+  }
+  return importacoes[0]?.linha ?? 1;
+}
+
+export function simbolos(fonte: string, origem: Origem = {}): Simbolo[] {
   try {
-    const v = new Verificador();
-    v.programa(Parser.analisar(fonte));
+    const programa = Parser.analisar(fonte);
+    let modulo: Modulo | null = null;
+    if (origem.ler) try { modulo = ligar(fonte, origem); } catch { /* sem os nomes importados */ }
+    const v = new Verificador(modulo);
+    v.programa(programa);
     return v.simbolos.sort((a, b) => a.linha - b.linha);
   } catch { return []; }
 }
@@ -412,17 +449,17 @@ export function palavraEm(fonte: string, linha: number, coluna: number): { texto
 }
 
 /** Linha onde o nome na posição foi definido (a definição mais próxima antes do uso). */
-export function definicao(fonte: string, linha: number, coluna: number): number | null {
+export function definicao(fonte: string, linha: number, coluna: number, origem: Origem = {}): number | null {
   const p = palavraEm(fonte, linha, coluna);
   if (!p || p.tipo !== 'nome' || p.depoisDoPonto) return null;
-  const candidatos = simbolos(fonte).filter((s) => s.nome === p.texto);
+  const candidatos = simbolos(fonte, origem).filter((s) => s.nome === p.texto);
   if (!candidatos.length) return null;
   const antes = candidatos.filter((s) => s.linha <= linha);
   return (antes.length ? antes[antes.length - 1] : candidatos[0]).linha;
 }
 
 /** Texto de ajuda para a palavra na posição. */
-export function dica(fonte: string, linha: number, coluna: number): string | null {
+export function dica(fonte: string, linha: number, coluna: number, origem: Origem = {}): string | null {
   const p = palavraEm(fonte, linha, coluna);
   if (!p) return null;
   if (p.tipo === 'palavra') return DOC_PALAVRAS[p.texto] ? `**${p.texto}** · ${DOC_PALAVRAS[p.texto]}` : null;
@@ -431,8 +468,8 @@ export function dica(fonte: string, linha: number, coluna: number): string | nul
     if (l || t) return `**.${p.texto}()** · ${(l ?? t)![1]}`;
     return null;
   }
-  const s = simbolos(fonte).filter((x) => x.nome === p.texto && x.linha <= linha).pop();
-  if (s) return `**${s.nome}** · ${s.tipo === 'lembrado' ? 'lembrado (sobrevive aos ciclos), ' : s.tipo === 'parametro' ? 'parâmetro, ' : ''}${s.detalhe}, definido na linha ${s.linha}`;
+  const s = simbolos(fonte, origem).filter((x) => x.nome === p.texto && x.linha <= linha).pop();
+  if (s) return `**${s.nome}** · ${s.tipo === 'lembrado' ? 'lembrado (sobrevive aos ciclos), ' : s.tipo === 'parametro' ? 'parâmetro, ' : ''}${s.detalhe}, ${s.importadoDe ? `importado de "${s.importadoDe}"` : `definido na linha ${s.linha}`}`;
   const n = NATIVAS[p.texto];
   if (n) return `**${p.texto}(${n.params})** · ${n.doc}`;
   return null;
@@ -441,7 +478,7 @@ export function dica(fonte: string, linha: number, coluna: number): string | nul
 export interface Sugestao { rotulo: string; tipo: 'palavra' | 'funcao' | 'variavel' | 'metodo'; detalhe: string }
 
 /** Sugestões de autocompletar na posição. */
-export function completar(fonte: string, linha: number, coluna: number): Sugestao[] {
+export function completar(fonte: string, linha: number, coluna: number, origem: Origem = {}): Sugestao[] {
   const l = fonte.split('\n')[linha - 1] ?? '';
   const antes = l.slice(0, coluna);
   if (/\.\s*[\p{L}_]*$/u.test(antes)) {
@@ -450,7 +487,7 @@ export function completar(fonte: string, linha: number, coluna: number): Sugesta
     return [...lista, ...texto];
   }
   const vistos = new Set<string>();
-  const vars = simbolos(fonte).filter((s) => s.linha <= linha && !vistos.has(s.nome) && vistos.add(s.nome))
+  const vars = simbolos(fonte, origem).filter((s) => s.linha <= linha && !vistos.has(s.nome) && vistos.add(s.nome))
     .map((s) => ({ rotulo: s.nome, tipo: (s.tipo === 'funcao' ? 'funcao' : 'variavel') as Sugestao['tipo'], detalhe: s.detalhe }));
   const nat = Object.entries(NATIVAS).map(([k, v]) => ({ rotulo: k, tipo: 'funcao' as const, detalhe: v.doc }));
   const pal = [...PALAVRAS].map((k) => ({ rotulo: k, tipo: 'palavra' as const, detalhe: DOC_PALAVRAS[k] ?? '' }));

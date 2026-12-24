@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { executar, type Idioma, type Passo, type Resultado } from '../../src/index.ts';
+import { resolve } from 'node:path';
+import { leitorDeDisco } from '../../src/arquivos.ts';
+import { executar, executarPerguntando, type Idioma, type Passo, type Resultado } from '../../src/index.ts';
 
 type Mensagem = { seq: number; type: string; command?: string; arguments?: any; [k: string]: unknown };
 
@@ -16,7 +18,7 @@ export class SessaoEspiral {
   private terminou = false;
   private erroMostrado = false;
 
-  constructor(private enviar: (m: object) => void, private ler: (caminho: string) => string = (c) => readFileSync(c, 'utf8'), private idioma: Idioma = 'pt') {}
+  constructor(private enviar: (m: object) => void, private ler: (caminho: string) => string = (c) => readFileSync(c, 'utf8'), private idioma: Idioma = 'pt', private perguntar: (texto: string) => Promise<string | null> = async () => null) {}
 
   receber(m: Mensagem) {
     const a = m.arguments ?? {};
@@ -39,10 +41,12 @@ export class SessaoEspiral {
           this.responder(m, undefined, `não consegui abrir o arquivo "${this.caminho}"`);
           return;
         }
-        this.resultado = executar(fonte, { gravar: true, semente: typeof a.semente === 'number' ? a.semente : 22 });
-        this.passos = this.resultado.passos;
         this.pararNaEntrada = a.pararNaEntrada !== false;
-        if (this.resultado.truncado) this.saida('console', 'A gravação tem um limite de passos: depois dele, o depurador mostra só o fim da execução.\n');
+        const arquivo = resolve(this.caminho);
+        const opcoes = { gravar: true, semente: typeof a.semente === 'number' ? a.semente : 22, arquivo, ler: leitorDeDisco(arquivo, this.ler) };
+        const r = executar(fonte, { ...opcoes, respostas: [] });
+        if (r.pergunta === null) this.gravado(r);
+        else void executarPerguntando(fonte, opcoes, (texto) => this.perguntar(texto)).then((completo) => this.gravado(completo));
         this.responder(m);
         return;
       }
@@ -55,8 +59,8 @@ export class SessaoEspiral {
       }
       case 'configurationDone':
         this.responder(m);
-        if (this.pararNaEntrada && this.passos.length) this.irPara(0, 'entry');
-        else this.continuar(1);
+        this.configurado = true;
+        this.comecar();
         return;
       case 'threads':
         this.responder(m, { threads: [{ id: 1, name: 'programa' }] });
@@ -98,6 +102,21 @@ export class SessaoEspiral {
   }
 
   private pararNaEntrada = true;
+  private configurado = false;
+
+  /** A execução é gravada inteira antes de o depurador andar por ela. Com perguntas, isso espera as respostas. */
+  private gravado(r: Resultado) {
+    this.resultado = r;
+    this.passos = r.passos;
+    if (r.truncado) this.saida('console', 'A gravação tem um limite de passos: depois dele, o depurador mostra só o fim da execução.\n');
+    this.comecar();
+  }
+
+  private comecar() {
+    if (!this.configurado || !this.resultado || this.terminou) return;
+    if (this.pararNaEntrada && this.passos.length) this.irPara(0, 'entry');
+    else this.continuar(1);
+  }
 
   /** Uma instrução para a frente ou para trás. */
   private passo(direcao: 1 | -1) {
@@ -129,7 +148,7 @@ export class SessaoEspiral {
     if (r.erro && !this.erroMostrado) {
       this.erroMostrado = true;
       this.saida('stderr', r.erro.em(this.idioma) + '\n');
-      const naLinha = this.passos.map((p, i) => [p, i] as const).filter(([p]) => p.linha === r.erro!.linha).pop();
+      const naLinha = this.passos.map((p, i) => [p, i] as const).filter(([p]) => r.erro!.arquivo || p.linha === r.erro!.linha).pop();
       if (naLinha) {
         this.pos = naLinha[1];
         this.evento('stopped', { reason: 'exception', description: r.erro.em(this.idioma), text: r.erro.em(this.idioma), threadId: 1, allThreadsStopped: true });

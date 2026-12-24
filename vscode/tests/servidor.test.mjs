@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createMessageConnection, StreamMessageReader, StreamMessageWriter } from 'vscode-jsonrpc/node';
 
 test('servidor LSP: diagnósticos, autocompletar, dica, definição e formatação', async () => {
@@ -27,6 +31,27 @@ test('servidor LSP: diagnósticos, autocompletar, dica, definição e formataç�
   assert.equal(def.range.start.line, 0);
   const fmt = await c.sendRequest('textDocument/formatting', { textDocument: { uri }, options: { tabSize: 2, insertSpaces: true } });
   assert.equal(fmt.length, 0, 'já está formatado');
+  c.dispose();
+  proc.kill();
+});
+
+test('servidor LSP: segue os arquivos importados, no disco e abertos no editor', async () => {
+  const pasta = mkdtempSync(join(tmpdir(), 'espiral-'));
+  writeFileSync(join(pasta, 'mapa.esp'), 'lua = "Polo"\n');
+  const uri = pathToFileURL(join(pasta, 'viagem.esp')).href, uriMapa = pathToFileURL(join(pasta, 'mapa.esp')).href;
+  const proc = spawn(process.execPath, ['dist/servidor.js', '--stdio']);
+  const c = createMessageConnection(new StreamMessageReader(proc.stdout), new StreamMessageWriter(proc.stdin));
+  const chegou = [], esperando = [];
+  c.onNotification('textDocument/publishDiagnostics', (d) => { if (d.uri === uri) { chegou.push(d.diagnostics); esperando.shift()?.(); } });
+  const proximo = (n) => (chegou.length >= n ? chegou[n - 1] : new Promise((ok) => esperando.push(() => ok(chegou[n - 1]))));
+  c.listen();
+  await c.sendRequest('initialize', { processId: null, rootUri: null, capabilities: {} });
+  c.sendNotification('initialized', {});
+  c.sendNotification('textDocument/didOpen', { textDocument: { uri, languageId: 'espiral', version: 1, text: 'importar "mapa.esp"\nmostrar(lua)\n' } });
+  assert.deepEqual(await proximo(1), []);
+  c.sendNotification('textDocument/didOpen', { textDocument: { uri: uriMapa, languageId: 'espiral', version: 1, text: 'sol = 1\n' } });
+  const [d] = await proximo(2);
+  assert.match(d.message, /"lua" não existe/);
   c.dispose();
   proc.kill();
 });

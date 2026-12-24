@@ -102,6 +102,14 @@ const REGRAS: Regra[] = [
   [/^esperava o fim da linha, mas encontrei (.*)$/, (e) => `expected the end of the line, but found ${encontrado(e)}`],
   [/^o bloco aberto na linha (\S+) não foi fechado com "fim"$/, (l) => `the block opened on line ${l} was not closed with "fim"`],
   [/^"senao" sem um "se" antes$/, () => '"senao" without a "se" before it'],
+  [/^"importar" precisa do nome de um arquivo \.esp entre aspas, como importar "planetas\.esp"$/, () => '"importar" needs the name of an .esp file in quotes, like importar "planetas.esp"'],
+  [/^"importar" só pode ser usado fora de blocos e funções$/, () => '"importar" can only be used outside blocks and functions'],
+  [/^não encontrei o arquivo "(.*)"$/, (a) => `could not find the file "${a}"`],
+  [/^importação em círculo: (.*)$/, (c) => `circular import: ${c.replace(/programa principal/g, 'main program')}`],
+  [/^"(.*)" vem de dois arquivos importados; mude o nome em um deles$/, (n) => `"${n}" comes from two imported files; rename it in one of them`],
+  [/^"(.*)" já é criado neste arquivo e também vem de "(.*)"; mude um dos nomes$/, (n, a) => `"${n}" is already created in this file and also comes from "${a}"; rename one of them`],
+  [/^há um erro na linha (\d+) de (.*?): (.*)$/s, (l, a, m) => `there is an error on line ${l} of ${a}: ${emIngles(m)}`],
+  [/^perguntar\(\) ficou sem resposta$/, () => 'perguntar() got no answer'],
   [/^"capturar" sem um "tentar" antes$/, () => '"capturar" without a "tentar" before it'],
   [/^"fim" sem um bloco aberto$/, () => '"fim" without an open block'],
   [/^só dá para atribuir a um nome, a um campo ou a uma posição de lista$/, () => 'you can only assign to a name, a field or a list position'],
@@ -139,7 +147,7 @@ export function traduzir(mensagem: string, idioma: Idioma): string {
   return idioma === 'en' ? emIngles(mensagem) : mensagem;
 }
 
-export function cabecalho(tipo: 'sintaxe' | 'execucao', linha: number, idioma: Idioma): string {
-  if (idioma === 'en') return `${tipo === 'sintaxe' ? 'Syntax error' : 'Error'} on line ${linha}`;
-  return `${tipo === 'sintaxe' ? 'Erro de sintaxe' : 'Erro'} na linha ${linha}`;
+export function cabecalho(tipo: 'sintaxe' | 'execucao', linha: number, idioma: Idioma, arquivo: string | null = null): string {
+  if (idioma === 'en') return `${tipo === 'sintaxe' ? 'Syntax error' : 'Error'} on line ${linha}${arquivo ? ` of ${arquivo}` : ''}`;
+  return `${tipo === 'sintaxe' ? 'Erro de sintaxe' : 'Erro'} na linha ${linha}${arquivo ? ` de ${arquivo}` : ''}`;
 }

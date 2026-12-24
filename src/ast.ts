@@ -26,6 +26,7 @@ export type Instr =
   | { tipo: 'paraEm'; nome: string; iteravel: Expr; corpo: Instr[]; linha: number }
   | { tipo: 'paraIntervalo'; nome: string; inicio: Expr; fim: Expr; passo: Expr | null; corpo: Instr[]; linha: number }
   | { tipo: 'ciclo'; ate: Expr | null; corpo: Instr[]; linha: number }
+  | { tipo: 'importar'; caminho: string; linha: number }
   | { tipo: 'tentar'; corpo: Instr[]; nome: string | null; captura: Instr[]; linha: number }
   | { tipo: 'funcDecl'; funcao: Extract<Expr, { tipo: 'funcao' }>; linha: number }
   | { tipo: 'retornar'; valor: Expr | null; linha: number }

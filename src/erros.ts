@@ -10,13 +10,15 @@ export class ErroEspiral extends Error {
     public readonly linha: number,
     /** Encerra o programa mesmo dentro de um `tentar`. */
     public readonly fatal = false,
+    /** Nome do arquivo importado onde aconteceu; nulo no programa principal. */
+    public readonly arquivo: string | null = null,
   ) {
-    super(`${tipo === 'sintaxe' ? 'Erro de sintaxe' : 'Erro'} na linha ${linha}: ${mensagemCurta}`);
+    super(`${tipo === 'sintaxe' ? 'Erro de sintaxe' : 'Erro'} na linha ${linha}${arquivo ? ` de ${arquivo}` : ''}: ${mensagemCurta}`);
     this.name = 'ErroEspiral';
   }
 
   /** A mensagem completa no idioma pedido. */
   em(idioma: Idioma): string {
-    return `${cabecalho(this.tipo, this.linha, idioma)}: ${traduzir(this.mensagemCurta, idioma)}`;
+    return `${cabecalho(this.tipo, this.linha, idioma, this.arquivo)}: ${traduzir(this.mensagemCurta, idioma)}`;
   }
 }

@@ -1,0 +1,19 @@
+# Mapa do sistema solar, usado por viagem.esp.
+
+planetas = [
+  {nome: "Fogueira", distancia: 0},
+  {nome: "Vale Cinzento", distancia: 750},
+  {nome: "Mar Profundo", distancia: 2000},
+]
+
+func horas_ate(planeta, velocidade)
+  retornar arredondar(planeta.distancia / velocidade, 1)
+fim
+
+func procurar(nome)
+  retornar planetas.encontrar(func(p) => p.nome.minusculas() == nome.aparar().minusculas())
+fim
+
+se tamanho(planetas) > 0
+  mostrar("Mapa carregado: {tamanho(planetas)} planetas")
+fim
