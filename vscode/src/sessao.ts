@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { executar, type Passo, type Resultado } from '../../src/index.ts';
+import { executar, type Idioma, type Passo, type Resultado } from '../../src/index.ts';
 
 type Mensagem = { seq: number; type: string; command?: string; arguments?: any; [k: string]: unknown };
 
@@ -16,7 +16,7 @@ export class SessaoEspiral {
   private terminou = false;
   private erroMostrado = false;
 
-  constructor(private enviar: (m: object) => void, private ler: (caminho: string) => string = (c) => readFileSync(c, 'utf8')) {}
+  constructor(private enviar: (m: object) => void, private ler: (caminho: string) => string = (c) => readFileSync(c, 'utf8'), private idioma: Idioma = 'pt') {}
 
   receber(m: Mensagem) {
     const a = m.arguments ?? {};
@@ -128,11 +128,11 @@ export class SessaoEspiral {
     this.mostrarSaidaAte(r.saida.length);
     if (r.erro && !this.erroMostrado) {
       this.erroMostrado = true;
-      this.saida('stderr', r.erro.message + '\n');
+      this.saida('stderr', r.erro.em(this.idioma) + '\n');
       const naLinha = this.passos.map((p, i) => [p, i] as const).filter(([p]) => p.linha === r.erro!.linha).pop();
       if (naLinha) {
         this.pos = naLinha[1];
-        this.evento('stopped', { reason: 'exception', description: r.erro.message, text: r.erro.message, threadId: 1, allThreadsStopped: true });
+        this.evento('stopped', { reason: 'exception', description: r.erro.em(this.idioma), text: r.erro.em(this.idioma), threadId: 1, allThreadsStopped: true });
         return;
       }
     }

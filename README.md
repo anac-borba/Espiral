@@ -147,9 +147,12 @@ npm run espiral -- exemplos/sistema-solar.esp
 npm run espiral -- exemplos/lua-quantica.esp --bytecode
 npm run espiral -- verificar exemplos/sinais.esp
 npm run espiral -- formatar programa.esp --escrever
+npm run espiral -- exemplos/sinais.esp --en       # erros em inglês
 cd vscode && npm install && npm run pacote    # gera espiral.vsix
 npm run build && python3 -m http.server -d web 8000   # playground em http://localhost:8000
 ```
+
+As mensagens de erro e os avisos também existem em inglês: com `--en` ou `LANG=en_US` no terminal, e automaticamente no VS Code quando ele está em inglês. Um teste confere que toda mensagem que os testes provocam tem tradução.
 
 Exemplos em [`exemplos/`](exemplos): sistema solar (loop temporal), lua quântica (superposição), sinais (sondas em paralelo), tradutor (funções e textos) e Fibonacci (recursão com memória).
 

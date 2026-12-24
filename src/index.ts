@@ -4,6 +4,7 @@ import { Parser } from './parser.ts';
 import { VM, type EntradaDiario, type EventoCiclo, type EventoSinal, type Opcoes, type Passo } from './vm.ts';
 
 export { ErroEspiral, Parser, Compilador, desmontar, VM };
+export { emIngles, traduzir, type Idioma } from './ingles.ts';
 export type { Passo, EntradaDiario, EventoCiclo, EventoSinal, Opcoes };
 
 export interface Resultado {

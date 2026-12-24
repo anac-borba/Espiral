@@ -5,21 +5,27 @@ import {
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { completar, definicao, dica, simbolos, verificar } from '../../src/analise.ts';
 import { formatar } from '../../src/formatador.ts';
+import { traduzir, type Idioma } from '../../src/ingles.ts';
 
 const conexao = createConnection(ProposedFeatures.all);
 const documentos = new TextDocuments(TextDocument);
 
-conexao.onInitialize(() => ({
-  capabilities: {
-    textDocumentSync: TextDocumentSyncKind.Incremental,
-    completionProvider: { triggerCharacters: ['.'] },
-    hoverProvider: true,
-    definitionProvider: true,
-    documentSymbolProvider: true,
-    documentFormattingProvider: true,
-  },
-  serverInfo: { name: 'espiral', version: '0.1.0' },
-}));
+let idioma: Idioma = 'pt';
+
+conexao.onInitialize((p) => {
+  idioma = /^pt/i.test(p.locale ?? 'pt') ? 'pt' : 'en';
+  return {
+    capabilities: {
+      textDocumentSync: TextDocumentSyncKind.Incremental,
+      completionProvider: { triggerCharacters: ['.'] },
+      hoverProvider: true,
+      definitionProvider: true,
+      documentSymbolProvider: true,
+      documentFormattingProvider: true,
+    },
+    serverInfo: { name: 'espiral', version: '0.1.0' },
+  };
+});
 
 const intervaloDaLinha = (doc: TextDocument, linha: number) => {
   const texto = doc.getText().split('\n')[linha - 1] ?? '';
@@ -30,7 +36,7 @@ const intervaloDaLinha = (doc: TextDocument, linha: number) => {
 function diagnosticar(doc: TextDocument) {
   const diagnostics = verificar(doc.getText()).map((d) => ({
     range: intervaloDaLinha(doc, d.linha),
-    message: d.mensagem,
+    message: traduzir(d.mensagem, idioma),
     severity: d.gravidade === 'erro' ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning,
     source: 'espiral',
   }));

@@ -117,6 +117,7 @@ Measured on Node 22, including compiling and instantiating the module, with time
 
 - **Type checker**: infers types without annotations and catches errors before running, such as adding text to a number or using a variable after the loop it lived in.
 - **Formatter** and an interactive **REPL** (`npm run espiral` with no file).
+- **Error messages and warnings in English**, with `--en` or `LANG=en_US` in the terminal and automatically in VS Code when it is set to English. A test checks that every message triggered by the test suite has a translation.
 - **VS Code extension** ([`vscode/`](vscode)): colors, errors as you type, completion, hovers, go to definition and formatting, all from a **language server (LSP)** that also works in Neovim, Helix and Zed. It includes a **debugger** with breakpoints, variables and stepping backwards, which replays the execution recorded by the virtual machine.
 - **Expedition**: a tutorial across eight planets, each teaching a part of the language, with automatic answer checking.
 
@@ -127,6 +128,7 @@ npm install
 npm test                                   # 23 tests (Node 22)
 npm run espiral -- exemplos/sistema-solar.esp
 npm run espiral -- exemplos/lua-quantica.esp --bytecode
+npm run espiral -- exemplos/sinais.esp --en       # errors in English
 npm run build && python3 -m http.server -d web 8000   # playground at http://localhost:8000
 ```
 

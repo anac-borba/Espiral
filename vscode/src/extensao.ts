@@ -5,6 +5,7 @@ import { executar } from '../../src/index.ts';
 import { SessaoEspiral } from './sessao.ts';
 
 let cliente: LanguageClient | undefined;
+const idioma: 'pt' | 'en' = /^pt/i.test(vscode.env.language) ? 'pt' : 'en';
 
 export function activate(contexto: vscode.ExtensionContext) {
   const modulo = contexto.asAbsolutePath(path.join('dist', 'servidor.js'));
@@ -23,7 +24,7 @@ export function activate(contexto: vscode.ExtensionContext) {
     const r = executar(editor.document.getText(), { gravar: false, semente: Date.now() % 100000 });
     saida.clear();
     r.saida.forEach((l) => saida.appendLine(l));
-    if (r.erro) saida.appendLine(`\n${r.erro.message}`);
+    if (r.erro) saida.appendLine(`\n${r.erro.em(idioma)}`);
     saida.show(true);
   }));
 
@@ -46,7 +47,7 @@ export function activate(contexto: vscode.ExtensionContext) {
 class AdaptadorEspiral implements vscode.DebugAdapter {
   private emissor = new vscode.EventEmitter<vscode.DebugProtocolMessage>();
   readonly onDidSendMessage = this.emissor.event;
-  private sessao = new SessaoEspiral((m) => this.emissor.fire(m as vscode.DebugProtocolMessage));
+  private sessao = new SessaoEspiral((m) => this.emissor.fire(m as vscode.DebugProtocolMessage), undefined, idioma);
   handleMessage(m: vscode.DebugProtocolMessage) { this.sessao.receber(m as never); }
   dispose() { this.emissor.dispose(); }
 }

@@ -2,6 +2,11 @@
 
 Todas as versões do projeto, da mais nova para a mais antiga.
 
+## 1.2.0 — 23/12/2026
+
+- Mensagens de erro e avisos em inglês: `--en` ou `LANG=en_US` no terminal e automático no VS Code em inglês, com dicas como "Did you mean...?".
+- Teste que confere a tradução de toda mensagem provocada pelos testes.
+
 ## 1.1.0 — 22/12/2026
 
 - Compilação da parte numérica para WebAssembly binário, sem bibliotecas, cerca de 110× mais rápida que a VM. O que não é compilado roda na VM.
