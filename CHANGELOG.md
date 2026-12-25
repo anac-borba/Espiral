@@ -4,6 +4,8 @@ Todas as versões do projeto, da mais nova para a mais antiga.
 
 ## Próxima versão
 
+- Correção: `sintonizar ""` (frequência com nome vazio) congelava a página para sempre. Achado pelo ataque novo com programas aleatórios.
+- Ataque com programas aleatórios (fuzzing) a cada mudança e em volume maior toda semana. Ele confere que nenhum erro do JavaScript escapa, que o WebAssembly e a máquina virtual concordam e que formatar não muda o resultado. Para repetir uma falha: `npm run ataque -- 1 SEMENTE`.
 - Correção: um laço vazio (`enquanto verdadeiro` seguido de `fim`) congelava a página para sempre, porque só linhas de dentro do laço contavam como passo.
 - Correção: chamar `tamanho()`, `texto()` e outras funções da biblioteca sem argumentos quebrava o programa com um erro do JavaScript.
 - Correção: gravar a linha do tempo de um programa com lista grande deixou de travar (de 35 s para menos de 0,1 s num teste com 100 mil itens), porque só os primeiros 80 caracteres de cada valor são montados.

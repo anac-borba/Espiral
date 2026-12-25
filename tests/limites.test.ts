@@ -114,3 +114,8 @@ test('casas decimais inválidas dão o mesmo erro no WebAssembly', async () => {
     assert.equal(w.erro, executar(c).erro!.message);
   }
 });
+
+test('frequência com nome vazio espera e responde como as outras', () => {
+  assert.match(isolado('para i de 1 ate 3\n  x = sintonizar ""\nfim').erro!, /silêncio no sistema solar/);
+  assert.deepEqual(isolado('func f()\n  emitir "", 7\nfim\ntransmitir f()\nmostrar(sintonizar "")').saida, ['7']);
+});

@@ -107,8 +107,8 @@ export class VM {
     let vez = 0;
     while (true) {
       const vivas = this.tarefas.filter((t) => !t.terminada);
-      if (main.terminada && vivas.every((t) => t.esperando)) return;
-      const prontas = vivas.filter((t) => !t.esperando);
+      if (main.terminada && vivas.every((t) => t.esperando !== null)) return;
+      const prontas = vivas.filter((t) => t.esperando === null);
       if (!prontas.length) {
         this.ativar(main);
         const q = main.quadros[main.quadros.length - 1];

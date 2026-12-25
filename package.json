@@ -12,6 +12,7 @@
     "comparar-wasm": "node --disable-warning=ExperimentalWarning --import tsx scripts/comparar-wasm.ts",
     "test": "node --disable-warning=ExperimentalWarning --import tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
+    "ataque": "node --disable-warning=ExperimentalWarning --import tsx tests/apoio/fuzz.ts",
     "build": "esbuild web/app.ts --bundle --minify --format=iife --target=es2020 --loader:.esp=text --outfile=web/app.js",
     "cobertura": "node --experimental-test-coverage --test-reporter=tap --disable-warning=ExperimentalWarning --import tsx --test --test-coverage-include='src/**' --test-coverage-exclude='src/cli.ts' --test-coverage-exclude='src/repl.ts' tests/*.test.ts | sed -n '/start of coverage report/,/end of coverage report/p' | sed 's/^# //'"
   },
