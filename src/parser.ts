@@ -4,9 +4,13 @@ import { tokenizar, type Token } from './lexico.ts';
 
 type Funcao = Extract<Expr, { tipo: 'funcao' }>;
 
+/** Limites que mantêm qualquer etapa seguinte longe do fim da pilha do JavaScript. */
+const MAX_NIVEIS = 200, MAX_CADEIA = 1500;
+
 /** Parser descendente recursivo. Blocos terminam em `fim`; instruções terminam na quebra de linha. */
 export class Parser {
   private pos = 0;
+  private niveis = 0;
   constructor(private tokens: Token[]) {}
 
   static analisar(fonte: string): Programa {
@@ -60,7 +64,7 @@ export class Parser {
         this.erro(`o bloco aberto na linha ${abertura?.linha} não foi fechado com "fim"`, abertura);
       }
       if (this.eh('palavra') && paradas.includes(this.atual.valor)) return corpo;
-      corpo.push(this.instrucao());
+      corpo.push(this.nivel(this.instrucao));
       this.pularLinhas();
     }
   }
@@ -239,56 +243,68 @@ export class Parser {
 
   terminou() { return this.atual.tipo === 'fim'; }
 
-  expressao(): Expr { return this.ou(); }
+  expressao(): Expr { return this.nivel(this.ou); }
+
+  private nivel<T>(ler: () => T): T {
+    if (++this.niveis > MAX_NIVEIS) this.erro('código aninhado demais');
+    const r = ler.call(this);
+    this.niveis--;
+    return r;
+  }
+  private elo(n: number) { if (n > MAX_CADEIA) this.erro('expressão longa demais: divida em partes'); }
 
   private ou(): Expr {
-    let esq = this.e();
-    while (this.ehPalavra('ou')) { const l = this.avancar().linha; esq = { tipo: 'curto', op: 'ou', esq, dir: this.e(), linha: l }; }
+    let elos = 0, esq = this.e();
+    while (this.ehPalavra('ou')) { this.elo(++elos); const l = this.avancar().linha; esq = { tipo: 'curto', op: 'ou', esq, dir: this.e(), linha: l }; }
     return esq;
   }
   private e(): Expr {
-    let esq = this.nao();
-    while (this.ehPalavra('e')) { const l = this.avancar().linha; esq = { tipo: 'curto', op: 'e', esq, dir: this.nao(), linha: l }; }
+    let elos = 0, esq = this.nao();
+    while (this.ehPalavra('e')) { this.elo(++elos); const l = this.avancar().linha; esq = { tipo: 'curto', op: 'e', esq, dir: this.nao(), linha: l }; }
     return esq;
   }
   private nao(): Expr {
-    if (this.ehPalavra('nao')) { const l = this.avancar().linha; return { tipo: 'unario', op: 'nao', valor: this.nao(), linha: l }; }
+    if (this.ehPalavra('nao')) { const l = this.avancar().linha; return { tipo: 'unario', op: 'nao', valor: this.nivel(this.nao), linha: l }; }
     return this.comparacao();
   }
   private comparacao(): Expr {
-    let esq = this.soma();
+    let elos = 0, esq = this.soma();
     while (this.eh('simbolo') && ['==', '!=', '<', '>', '<=', '>='].includes(this.atual.valor)) {
+      this.elo(++elos);
       const t = this.avancar();
       esq = { tipo: 'binario', op: t.valor, esq, dir: this.soma(), linha: t.linha };
     }
     return esq;
   }
   private soma(): Expr {
-    let esq = this.produto();
+    let elos = 0, esq = this.produto();
     while (this.ehSimbolo('+') || this.ehSimbolo('-')) {
+      this.elo(++elos);
       const t = this.avancar();
       esq = { tipo: 'binario', op: t.valor, esq, dir: this.produto(), linha: t.linha };
     }
     return esq;
   }
   private produto(): Expr {
-    let esq = this.unario();
+    let elos = 0, esq = this.unario();
     while (this.ehSimbolo('*') || this.ehSimbolo('/') || this.ehSimbolo('%')) {
+      this.elo(++elos);
       const t = this.avancar();
       esq = { tipo: 'binario', op: t.valor, esq, dir: this.unario(), linha: t.linha };
     }
     return esq;
   }
   private unario(): Expr {
-    if (this.ehSimbolo('-')) { const l = this.avancar().linha; return { tipo: 'unario', op: '-', valor: this.unario(), linha: l }; }
-    if (this.ehPalavra('quantico')) { const l = this.avancar().linha; return { tipo: 'quantico', valor: this.unario(), linha: l }; }
-    if (this.ehPalavra('observar')) { const l = this.avancar().linha; return { tipo: 'observar', valor: this.unario(), linha: l }; }
-    if (this.ehPalavra('sintonizar')) { const l = this.avancar().linha; return { tipo: 'sintonizar', frequencia: this.unario(), linha: l }; }
+    if (this.ehSimbolo('-')) { const l = this.avancar().linha; return { tipo: 'unario', op: '-', valor: this.nivel(this.unario), linha: l }; }
+    if (this.ehPalavra('quantico')) { const l = this.avancar().linha; return { tipo: 'quantico', valor: this.nivel(this.unario), linha: l }; }
+    if (this.ehPalavra('observar')) { const l = this.avancar().linha; return { tipo: 'observar', valor: this.nivel(this.unario), linha: l }; }
+    if (this.ehPalavra('sintonizar')) { const l = this.avancar().linha; return { tipo: 'sintonizar', frequencia: this.nivel(this.unario), linha: l }; }
     return this.posfixo();
   }
   private posfixo(): Expr {
-    let e = this.primario();
+    let elos = 0, e = this.primario();
     while (true) {
+      this.elo(++elos);
       if (this.ehSimbolo('(')) {
         const l = this.avancar().linha, args: Expr[] = [];
         if (!this.ehSimbolo(')')) do { args.push(this.expressao()); } while (this.aceitar('simbolo', ','));

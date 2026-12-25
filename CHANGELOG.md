@@ -4,6 +4,15 @@ Todas as versões do projeto, da mais nova para a mais antiga.
 
 ## Próxima versão
 
+- Correção: um laço vazio (`enquanto verdadeiro` seguido de `fim`) congelava a página para sempre, porque só linhas de dentro do laço contavam como passo.
+- Correção: chamar `tamanho()`, `texto()` e outras funções da biblioteca sem argumentos quebrava o programa com um erro do JavaScript.
+- Correção: gravar a linha do tempo de um programa com lista grande deixou de travar (de 35 s para menos de 0,1 s num teste com 100 mil itens), porque só os primeiros 80 caracteres de cada valor são montados.
+- Correção: o limite de 200 funções transmitidas contava também as que já tinham terminado.
+- Listas acima de 10 milhões de itens, textos acima de 100 milhões de letras e código aninhado demais dão um erro com a linha, em vez de derrubar a aba. As mesmas mensagens valem no WebAssembly.
+- "A memória acabou" agora diz a linha e pode ser capturada com `tentar`.
+- `maximo`, `minimo`, `soma` e `media` aceitam listas de um milhão de itens.
+- Espaços especiais copiados da internet deixaram de ser "caractere inesperado".
+
 - Acessibilidade: a página passa no axe (WCAG 2.1 AA) no celular e no computador, no claro e no escuro, e o CI barra qualquer problema novo.
 - A saída do programa pode ser percorrida pelo teclado, e os textos verdes e laranja têm mais contraste.
 - Tratamento de erros: `tentar ... capturar erro ... fim`, com `erro.mensagem` e `erro.linha`. `supernova` e `escapar` atravessam o bloco.

@@ -1,6 +1,6 @@
 import type { Expr, Instr, Programa } from './ast.ts';
 import { ErroEspiral } from './erros.ts';
-import { formatarNumero } from './valores.ts';
+import { formatarNumero, MAX_ITENS, MAX_TEXTO } from './valores.ts';
 import {
   BOOL, conferirCriacao, corpoCurto, Inferencia, NaoCompilavel, nomeDoTipo, nomesAtribuidos, NUM, TEXTO, type FuncaoExpr, type Tipo,
 } from './wasm-tipos.ts';
@@ -58,10 +58,10 @@ const secao = (id: number, conteudo: number[]) => [id, ...uleb(conteudo.length),
 const N = T_F64, I = T_I32, X = T_TEXTO;
 const IMPORTS = {
   mostrar: [[X], []], erro: [[I, I], []], erro_posicao: [[N, I, I], []],
-  potencia: [[N, N], [N]], arredondar: [[N, N], [N]], resto: [[N, N], [N]],
+  potencia: [[N, N], [N]], arredondar: [[N, N, I], [N]], resto: [[N, N], [N]],
   constante: [[I, I], [X]], de_num: [[N], [X]], de_logico: [[I], [X]], citar: [[X], [X]], juntar: [[X, X], [X]],
-  igual: [[X, X], [I]], comparar: [[X, X], [I]], tamanho: [[X], [I]], letra: [[X, N, I], [X]], para_num: [[X, I], [N]], formatar_num: [[N, N], [X]],
-  repetir_livre: [[X, N], [X]], repetir: [[X, N, I], [X]], maiusculas: [[X], [X]], minusculas: [[X], [X]], aparar: [[X], [X]],
+  igual: [[X, X], [I]], comparar: [[X, X], [I]], tamanho: [[X], [I]], letra: [[X, N, I], [X]], para_num: [[X, I], [N]], formatar_num: [[N, N, I], [X]],
+  repetir_livre: [[X, N, I], [X]], unir: [[X, X, I], [X]], repetir: [[X, N, I], [X]], maiusculas: [[X], [X]], minusculas: [[X], [X]], aparar: [[X], [X]],
   contem: [[X, X], [I]], comeca_com: [[X, X], [I]], termina_com: [[X, X], [I]], posicao: [[X, X], [N]], trocar: [[X, X, X], [X]],
   fatiar: [[X, N, N], [X]], dividir: [[X, X], [I]], pedaco: [[I], [X]],
   chave_num: [[N], []], chave_texto: [[X], []], ordenar: [[], []], ordem: [[I], [I]],
@@ -70,7 +70,7 @@ type Importada = keyof typeof IMPORTS;
 const NOMES_IMPORTS = Object.keys(IMPORTS) as Importada[];
 const IMP = Object.fromEntries(NOMES_IMPORTS.map((n, i) => [n, i])) as Record<Importada, number>;
 
-const ERRO = { passos: 1, divisao: 2, passoZero: 3, raiz: 4, listaVazia: 5, intervalo: 6, minimo: 7, maximo: 8, soma: 9, media: 10 };
+const ERRO = { passos: 1, divisao: 2, passoZero: 3, raiz: 4, listaVazia: 5, intervalo: 6, minimo: 7, maximo: 8, soma: 9, media: 10, lista: 11 };
 export const ERROS: Record<number, (maxPassos: number) => string> = {
   1: (m) => `o programa passou de ${m.toLocaleString('pt-BR')} passos; talvez haja um laço infinito`,
   2: () => 'divisão por zero',
@@ -82,6 +82,7 @@ export const ERROS: Record<number, (maxPassos: number) => string> = {
   8: () => 'maximo() precisa de pelo menos um número',
   9: () => 'soma() precisa de pelo menos um número',
   10: () => 'media() precisa de pelo menos um número',
+  11: () => 'lista grande demais',
 };
 
 function sempreRetorna(corpo: Instr[]): boolean {
@@ -595,10 +596,11 @@ class Funcao extends Montador {
   private textoComPartes(partes: (string | Expr)[]) {
     const locais = partes.map((p) => (typeof p === 'string' ? -1 : this.guardado(p)));
     if (!partes.length) return this.constante('');
+    const linha = partes.find((p): p is Expr => typeof p !== 'string')?.linha ?? 0;
     partes.forEach((p, i) => {
       if (typeof p === 'string') this.constante(p);
       else { this.get(locais[i]); this.paraTexto(this.tipo(p)); }
-      if (i) this.chamar('juntar');
+      if (i) { this.i32(linha); this.chamar('unir'); }
     });
   }
 
@@ -635,16 +637,17 @@ class Funcao extends Montador {
     const d = this.tipo(dir);
     if (op === '+' && res.k === 'texto') {
       esq();
-      if (t.k === 'texto' && d.k === 'texto') { this.expr(dir); this.chamar('juntar'); return; }
+      if (t.k === 'texto' && d.k === 'texto') { this.expr(dir); this.i32(linha); this.chamar('unir'); return; }
       const a = this.novoDe(t); this.set(a);
       const b = this.guardado(dir);
-      this.get(a); this.paraTexto(t); this.get(b); this.paraTexto(d); this.chamar('juntar');
+      this.get(a); this.paraTexto(t); this.get(b); this.paraTexto(d); this.i32(linha); this.chamar('unir');
       return;
     }
     if (op === '+' && res.k === 'lista') {
       const a = this.novoDe(res); esq(); this.set(a);
       const b = this.guardado(dir), n = this.novo([T_I32]);
-      this.tamanho(res, a); this.tamanho(res, b); this.emit(OP.i32_add); this.set(n);
+      this.tamanho(res, a); this.tamanho(res, b); this.emit(OP.i32_add); this.tee(n); this.i32(MAX_ITENS); this.emit(OP.i32_gt_s);
+      this.se(() => this.falhar(ERRO.lista, linha));
       const r = this.novoDe(res);
       this.vazia(res, n); this.set(r);
       this.copiar(res, () => this.itens(res, r), () => this.i32(0), () => this.itens(res, a), () => this.i32(0), () => this.tamanho(res, a));
@@ -654,7 +657,7 @@ class Funcao extends Montador {
       return;
     }
     esq(); this.expr(dir);
-    if (op === '*' && t.k === 'texto') return this.chamar('repetir_livre');
+    if (op === '*' && t.k === 'texto') { this.i32(linha); return this.chamar('repetir_livre'); }
     if (op === '/' || op === '%') {
       const b = this.novo([T_F64]);
       this.tee(b); this.num(0); this.emit(OP.f64_eq);
@@ -705,6 +708,7 @@ class Funcao extends Montador {
       case 'arredondar': case 'formatar_numero':
         this.expr(args[0]);
         if (args[1]) this.expr(args[1]); else this.num(n === 'arredondar' ? 0 : 2);
+        this.i32(e.linha);
         return this.chamar(n === 'arredondar' ? 'arredondar' : 'formatar_num');
       case 'minimo': case 'maximo': case 'soma': case 'media': return this.resumo(n, args, e.linha);
       case 'intervalo': return this.intervalo(args, e);
@@ -1022,18 +1026,22 @@ export async function rodarWasm(bytes: Uint8Array, maxPassos = 5_000_000): Promi
   const erroPosicao = (i: number, total: number, linha: number) =>
     falhar(Number.isInteger(i) ? `a posição ${i} não existe numa lista com ${total} ${total === 1 ? 'item' : 'itens'}` : 'a posição de uma lista precisa ser um número inteiro, não número', linha);
 
+  const conferirCasas = (casas: number, menor: number, linha: number) =>
+    Number.isInteger(casas) && casas >= menor && casas <= 20 ? casas : falhar(`as casas decimais precisam ser um número inteiro de ${menor} a 20`, linha);
+
   const env: Record<Importada, (...a: never[]) => unknown> = {
     mostrar: (t: string) => { saida.push(t); },
     erro: (c: number, linha: number) => falhar(ERROS[c](maxPassos), linha),
     erro_posicao: erroPosicao,
     potencia: (a: number, b: number) => a ** b,
-    arredondar: (v: number, casas: number) => { const f = 10 ** casas; return Math.round(v * f) / f; },
+    arredondar: (v: number, casas: number, linha: number) => { const f = 10 ** conferirCasas(casas, -20, linha); return Math.round(v * f) / f; },
     resto: (a: number, b: number) => ((a % b) + b) % b,
     constante: (p: number, n: number) => new TextDecoder('utf-8', { ignoreBOM: true }).decode(new Uint8Array(memoria!.buffer, p, n)),
     de_num: formatarNumero,
     de_logico: (v: number) => (v ? 'verdadeiro' : 'falso'),
     citar: (t: string) => JSON.stringify(t),
     juntar: (a: string, b: string) => a + b,
+    unir: (a: string, b: string, linha: number) => (a.length + b.length > MAX_TEXTO ? falhar('texto grande demais', linha) : a + b),
     igual: (a: string, b: string) => (a === b ? 1 : 0),
     comparar: (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0),
     tamanho,
@@ -1046,8 +1054,11 @@ export async function rodarWasm(bytes: Uint8Array, maxPassos = 5_000_000): Promi
       const n = Number(t.replace(',', '.'));
       return Number.isNaN(n) ? falhar(`não dá para converter ${JSON.stringify(t)} em número`, linha) : n;
     },
-    formatar_num: (v: number, casas: number) => formatarNumero(Number(v.toFixed(casas))),
-    repetir_livre: (t: string, n: number) => t.repeat(Math.max(0, n)),
+    formatar_num: (v: number, casas: number, linha: number) => formatarNumero(Number(v.toFixed(conferirCasas(casas, 0, linha)))),
+    repetir_livre: (t: string, n: number, linha: number) => {
+      if (t.length * n > MAX_TEXTO) falhar('texto grande demais', linha);
+      return t.repeat(Math.max(0, n));
+    },
     repetir: (t: string, n: number, linha: number) => {
       if (n < 0 || !Number.isInteger(n)) falhar('".repetir()" espera um número inteiro maior ou igual a zero', linha);
       if (t.length * n > 1_000_000) falhar('texto grande demais', linha);

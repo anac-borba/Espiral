@@ -23,6 +23,7 @@ const ACENTOS: Record<string, string> = { 'senão': 'senao', 'até': 'ate', 'nã
 const SIMBOLOS = ['==', '!=', '<=', '>=', '+=', '-=', '*=', '/=', '=>', '+', '-', '*', '/', '%', '<', '>', '=', '(', ')', '[', ']', '{', '}', ',', '.', ':'];
 
 const ehLetra = (c: string) => /[\p{L}_]/u.test(c);
+const ehEspaco = (c: string) => /[\s\ufeff]/.test(c);
 const ehDigito = (c: string) => c >= '0' && c <= '9';
 
 /**
@@ -42,7 +43,7 @@ export function tokenizar(fonte: string): Token[] {
       if (aninhamento === 0 && tokens.length && tokens[tokens.length - 1].tipo !== 'linha') empurrar('linha', '\n');
       linha++; i++; inicioLinha = i; continue;
     }
-    if (c === ' ' || c === '\t' || c === '\r') { i++; continue; }
+    if (ehEspaco(c)) { i++; continue; }
     if (c === '#') { while (i < fonte.length && fonte[i] !== '\n') i++; continue; }
 
     if (ehDigito(c)) {

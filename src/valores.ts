@@ -11,6 +11,10 @@ export interface Nativa { tipo: 'nativa'; nome: string; fn: (args: Valor[], linh
 /** Superposição: várias possibilidades ao mesmo tempo, até alguém observar. */
 export interface Quantico { tipo: 'quantico'; opcoes: Valor[] }
 
+/** Tamanhos máximos, iguais na máquina virtual e no WebAssembly, para um programa não derrubar a página. */
+export const MAX_ITENS = 10_000_000;
+export const MAX_TEXTO = 100_000_000;
+
 export class Ambiente {
   readonly vars = new Map<string, Valor>();
   /** Nomes guardados com `lembrar`: sobrevivem ao fim de cada ciclo. */
@@ -60,18 +64,26 @@ export function formatarNumero(n: number): string {
   return String(Number(n.toPrecision(12)));
 }
 
-/** Representação em texto. `dentro` = aparece dentro de uma lista ou objeto (textos ganham aspas). */
-export function formatar(v: Valor, dentro = false, prof = 0): string {
+/** Representação em texto. `dentro` = aparece dentro de uma lista ou objeto (textos ganham aspas). O que passar de `limite` caracteres vira "…". */
+export function formatar(v: Valor, dentro = false, prof = 0, limite = 10_000_000): string {
   if (v === null) return 'nulo';
   if (typeof v === 'number') return formatarNumero(v);
   if (typeof v === 'boolean') return v ? 'verdadeiro' : 'falso';
-  if (typeof v === 'string') return dentro ? JSON.stringify(v) : v;
+  if (typeof v === 'string') return dentro ? JSON.stringify(v.length > limite ? v.slice(0, limite + 1) : v) : v;
   if (prof > 6) return '…';
+  const juntar = <T>(itens: Iterable<T>, sep: string, escrever: (item: T, resta: number) => string) => {
+    let s = '';
+    for (const item of itens) {
+      if (s.length >= limite) return `${s}…`;
+      s += (s && sep) + escrever(item, limite - s.length);
+    }
+    return s;
+  };
   switch (v.tipo) {
-    case 'lista': return `[${v.itens.map((x) => formatar(x, true, prof + 1)).join(', ')}]`;
-    case 'objeto': return `{${[...v.campos].map(([k, x]) => `${k}: ${formatar(x, true, prof + 1)}`).join(', ')}}`;
+    case 'lista': return `[${juntar(v.itens, ', ', (x, resta) => formatar(x, true, prof + 1, resta))}]`;
+    case 'objeto': return `{${juntar(v.campos, ', ', ([k, x], resta) => `${k}: ${formatar(x, true, prof + 1, resta)}`)}}`;
     case 'funcao': return `<função ${v.proto.nome}>`;
     case 'nativa': return `<função ${v.nome}>`;
-    case 'quantico': return `⟨${v.opcoes.map((x) => formatar(x, true, prof + 1)).join(' | ')}⟩`;
+    case 'quantico': return `⟨${juntar(v.opcoes, ' | ', (x, resta) => formatar(x, true, prof + 1, resta))}⟩`;
   }
 }
