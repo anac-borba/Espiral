@@ -10,7 +10,7 @@ Linguagem de programação em português inspirada em **Outer Wilds**, feita do 
 
 **[Abrir o playground](https://anac-borba.github.io/Espiral/)** · **[Extensão para o VS Code](https://marketplace.visualstudio.com/items?itemName=anac-borba.espiral-linguagem)**
 
-[![Prévia do vídeo: o código gravado em uma espiral de metal, um planeta do programa de exemplo e a poeira formando a espiral](docs/filme.gif)](https://anac-borba.github.io/video/espiral.mp4)
+[![Prévia do vídeo: uma espiral de linhas finas que se escreve sozinha, um planeta do programa de exemplo e a poeira formando a espiral](docs/filme.gif)](https://anac-borba.github.io/video/espiral.mp4)
 
 **[Assistir ao vídeo completo, com som (58 s)](https://anac-borba.github.io/video/espiral.mp4)**
 
