@@ -27,6 +27,8 @@ export interface Resultado {
 export function executar(fonte: string, opcoes: Opcoes & Origem = {}): Resultado {
   const vm = new VM(opcoes);
   let erro: ErroEspiral | null = null, proto: Proto | null = null, pergunta: string | null = null;
+  const rastro = Error.stackTraceLimit;
+  Error.stackTraceLimit = 0;
   try {
     proto = ligar(fonte, opcoes).proto;
     vm.executar(proto);
@@ -35,6 +37,8 @@ export function executar(fonte: string, opcoes: Opcoes & Origem = {}): Resultado
     else if (e instanceof PerguntaPendente) pergunta = e.texto;
     else if (e instanceof RangeError) erro = new ErroEspiral('execucao', 'a memória acabou (recursão profunda demais?)', 0);
     else throw e;
+  } finally {
+    Error.stackTraceLimit = rastro;
   }
   return {
     saida: vm.saida, erro, passos: vm.passos, eventos: vm.eventos, diario: vm.diario, sinais: vm.sinais,
