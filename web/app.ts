@@ -87,48 +87,28 @@ function novaAba() {
   codigo.focus();
 }
 
-interface Grao { x: number; y: number; r: number; a: number; cor: number }
-let desenho: Desenho | null = null, graos: Grao[] = [];
+let desenho: Desenho | null = null, escrita = new Path2D(), juntas = new Path2D();
+let porNo: Path2D[] = [];
+let lugares: [number, number][] = [];
 let aceso = new Map<number, number>();
 
 function noturno() { return document.documentElement.dataset.tema === 'noite'; }
-function paleta() {
-  return noturno() ? ['#f2f2f5', '#c9cdf5', '#8d9bff', '#ff8a4c'] : ['#1b1d33', '#1b1d33', '#5b6bd6', '#e8692a'];
-}
+const paleta = () => (noturno() ? { linha: '#dfe4ff', brilho: 'rgba(110, 128, 255, .85)', luz: '#ff8a4c' } : { linha: '#232b5c', brilho: '', luz: '#e8692a' });
 
-function semear(seed: number) {
-  let s = seed;
-  const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
-  const gauss = () => { let u = 0; for (let i = 0; i < 4; i++) u += rnd(); return u / 2 - 1; };
-  return { rnd, gauss };
-}
-
-/** Transforma os traços da espiral em grãos de pó (pontinhos), espaçados pelo comprimento do arco. */
-function escalaAtual() {
-  const r = ceu.getBoundingClientRect();
-  if (!desenho) return 1;
-  const [x0, y0, x1, y1] = desenho.limites;
-  return (Math.min(r.width, r.height) * 0.62) / Math.max(x1 - x0, y1 - y0, 1e-6);
-}
-function prepararPo() {
-  graos = [];
+/** Leva o desenho para o tamanho da tela e guarda os caminhos prontos: um com todas as linhas e um por instrução. */
+function prepararEscrita() {
+  escrita = new Path2D(); juntas = new Path2D(); porNo = []; lugares = [];
   if (!desenho) return;
-  const { rnd, gauss } = semear(11), px = 1 / escalaAtual(), passoArco = 3.2 * px;
+  const r = ceu.getBoundingClientRect(), [x0, y0, x1, y1] = desenho.limites;
+  const k = Math.min((r.width * 0.8) / Math.max(x1 - x0, 1e-6), (r.height * 0.66) / Math.max(y1 - y0, 1e-6), Math.min(r.width, r.height) * 0.86 / Math.max(x1 - x0, y1 - y0, 1e-6));
+  const tela = (p: [number, number]): [number, number] => [r.width / 2 + (p[0] - (x0 + x1) / 2) * k, r.height / 2 + (p[1] - (y0 + y1) / 2) * k];
+  const junta = Math.min(1.15, desenho.passo * k * 0.2);
+  porNo = desenho.nos.map(() => new Path2D());
+  lugares = desenho.nos.map((n) => tela([n.x, n.y]));
   for (const t of desenho.tracos) {
-    let resto = 0;
-    for (let i = 1; i < t.pontos.length; i++) {
-      const [x0, y0] = t.pontos[i - 1], [x1, y1] = t.pontos[i];
-      const seg = Math.hypot(x1 - x0, y1 - y0);
-      resto += seg;
-      while (resto >= passoArco) {
-        resto -= passoArco;
-        const f = seg ? 1 - resto / seg : 0, x = x0 + (x1 - x0) * f, y = y0 + (y1 - y0) * f;
-        for (let j = 0; j < (rnd() < 0.4 ? 2 : 1); j++) {
-          const grande = rnd() < 0.06, sp = (t.nivel ? 1.1 : 1.6) * px;
-          graos.push({ x: x + gauss() * sp, y: y + gauss() * sp, r: grande ? 1.6 + rnd() : 0.55 + rnd() * 0.75, a: grande ? 0.95 : 0.35 + rnd() * 0.5, cor: (rnd() * 3) | 0 });
-        }
-      }
-    }
+    const de = tela(t.de), ate = tela(t.ate);
+    for (const c of [escrita, porNo[t.no]]) { c.moveTo(...de); c.lineTo(...ate); }
+    if (!t.solto) { juntas.moveTo(ate[0] + junta, ate[1]); juntas.arc(ate[0], ate[1], junta, 0, 7); }
   }
 }
 
@@ -136,7 +116,7 @@ function ajustarCanvas() {
   const dpr = Math.min(devicePixelRatio || 1, 2), r = ceu.getBoundingClientRect();
   ceu.width = r.width * dpr; ceu.height = r.height * dpr;
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  prepararPo();
+  prepararEscrita();
   pintar();
 }
 
@@ -144,24 +124,26 @@ function pintar() {
   const r = ceu.getBoundingClientRect();
   g.clearRect(0, 0, r.width, r.height);
   if (!desenho) return;
-  const [x0, y0, x1, y1] = desenho.limites;
-  const esc = escalaAtual();
-  const ox = r.width / 2 - ((x0 + x1) / 2) * esc, oy = r.height / 2 - ((y0 + y1) / 2) * esc;
-  const cores = paleta();
-  for (const p of graos) {
-    g.globalAlpha = p.a; g.fillStyle = cores[p.cor];
-    g.beginPath(); g.arc(ox + p.x * esc, oy + p.y * esc, p.r, 0, 7); g.fill();
-  }
-  desenho.nos.forEach((n, i) => {
-    const luz = aceso.get(i) ?? 0, x = ox + n.x * esc, y = oy + n.y * esc;
-    if (luz > 0) {
-      g.globalAlpha = luz * 0.35; g.fillStyle = cores[3];
-      g.beginPath(); g.arc(x, y, 9 + luz * 8, 0, 7); g.fill();
+  const cor = paleta();
+  g.lineCap = g.lineJoin = 'round'; g.lineWidth = 1;
+  g.strokeStyle = g.fillStyle = cor.linha;
+  if (cor.brilho) { g.shadowColor = cor.brilho; g.shadowBlur = 9 * Math.min(devicePixelRatio || 1, 2); }
+  g.stroke(escrita);
+  g.shadowBlur = 0;
+  g.fill(juntas);
+  g.strokeStyle = g.fillStyle = cor.luz;
+  lugares.forEach(([x, y], i) => {
+    const luz = aceso.get(i) ?? 0;
+    if (luz > 0.02) {
+      g.globalAlpha = Math.min(1, luz * 1.3); g.lineWidth = 1 + luz * 0.6;
+      g.stroke(porNo[i]);
+      g.globalAlpha = luz * 0.3;
+      g.beginPath(); g.arc(x, y, 5 + luz * 6, 0, 7); g.fill();
     }
-    g.globalAlpha = 1; g.fillStyle = luz > 0.05 ? cores[3] : cores[0];
-    g.beginPath(); g.arc(x, y, (n.nivel ? 2.6 : 3.4) + luz * 2, 0, 7); g.fill();
+    g.globalAlpha = 1; g.fillStyle = luz > 0.05 ? cor.luz : cor.linha;
+    g.beginPath(); g.arc(x, y, 2.2 + luz * 1.4, 0, 7); g.fill();
+    g.fillStyle = cor.luz;
   });
-  g.globalAlpha = 1;
 }
 
 /** Endereço com o código: um arquivo só fica em #c=, vários ficam em #p=. */
@@ -187,7 +169,8 @@ async function rodar() {
   cancelAnimationFrame(animacao);
   const fonte = arquivos[0].fonte;
   if (!expedicao) history.replaceState(null, '', endereco());
-  try { desenho = desenharEspiral(Parser.analisar(fonte)); prepararPo(); } catch { desenho = null; graos = []; }
+  try { desenho = desenharEspiral(Parser.analisar(fonte)); } catch { desenho = null; }
+  prepararEscrita();
   if (expedicao) return verificar(fonte);
   const origem = { arquivo: arquivos[0].nome, ler: lerAba };
   let r = executar(fonte, { ...origem, respostas: [] });
@@ -321,7 +304,7 @@ function abrirMissao(i: number) {
   arquivos = [{ nome: `${m.id}.esp`, fonte: m.codigoInicial }]; abrirAba(0);
   saida.className = ''; saida.innerHTML = '<span class="meta">Escreva o código e clique em Verificar.</span>';
   try { desenho = desenharEspiral(Parser.analisar(codigo.value)); } catch { desenho = null; }
-  prepararPo(); aceso.clear(); pintar();
+  prepararEscrita(); aceso.clear(); pintar();
   desenharTrilha();
 }
 

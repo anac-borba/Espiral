@@ -1,6 +1,7 @@
 # Mudanças
 
 ## Próxima versão
+- Ícones novos, com a espiral de linhas finas do playground.
 - Cores, recuo, dicas e verificação para `tentar` e `capturar`.
 - `importar` segue os arquivos vizinhos, abertos no editor ou salvos no disco, nos erros, nas dicas e no autocompletar.
 - `perguntar` abre uma caixa de texto ao rodar e ao depurar.

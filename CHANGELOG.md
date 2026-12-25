@@ -4,6 +4,7 @@ Todas as versões do projeto, da mais nova para a mais antiga.
 
 ## Próxima versão
 
+- Espiral redesenhada: em vez de pó, linhas finas e irregulares que se cruzam a cada instrução, com uma espiral menor para cada bloco. O trecho em execução acende em laranja, e o mesmo programa dá sempre o mesmo desenho.
 - Correção: `sintonizar ""` (frequência com nome vazio) congelava a página para sempre. Achado pelo ataque novo com programas aleatórios.
 - Ataque com programas aleatórios (fuzzing) a cada mudança e em volume maior toda semana. Ele confere que nenhum erro do JavaScript escapa, que o WebAssembly e a máquina virtual concordam e que formatar não muda o resultado. Para repetir uma falha: `npm run ataque -- 1 SEMENTE`.
 - Correção: um laço vazio (`enquanto verdadeiro` seguido de `fim`) congelava a página para sempre, porque só linhas de dentro do laço contavam como passo.
