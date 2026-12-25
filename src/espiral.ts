@@ -48,31 +48,27 @@ function classificar(s: Instr): { tipo: TipoNo; filhos: Instr[][] } {
   }
 }
 
-const GUIA: Ponto[] = [[48, 178], [74, 222], [104, 275], [138, 325], [185, 365], [240, 398], [300, 412], [360, 408], [420, 388], [478, 372], [522, 335], [568, 300], [594, 256], [592, 205], [578, 150], [552, 102], [510, 72], [462, 58], [412, 64], [374, 88], [352, 124], [352, 164], [374, 196], [408, 212], [440, 208], [456, 190]];
 const AMOSTRAS = 600;
 /** Depois deste número de blocos as espirais menores já não cabem na tela com detalhe, então saem simplificadas. */
 const RAMOS_DETALHADOS = 150;
+/** Até aqui a curva ainda está do lado de fora da espiral, onde uma resposta tem espaço para nascer. */
+const ULTIMO_RAMO = 0.7;
+/** Espaço livre entre duas espirais, em relação ao comprimento da principal. */
+const FOLGA = 0.034;
 
-/** Curva-guia com comprimento 1, que sai da origem para a direita e se fecha em espiral. */
+/**
+ * Curva-guia com comprimento 1, que sai da origem para a direita. Segue as paredes de escrita dos Nomai em
+ * Outer Wilds: começa quase reta e se fecha em uma volta e meia, com cada quarto de volta mais curto que o anterior.
+ */
 const CURVA: Ponto[] = (() => {
-  const fina: Ponto[] = [];
-  for (let i = 0; i < GUIA.length - 1; i++) {
-    const [a, b, c, d] = [GUIA[Math.max(0, i - 1)], GUIA[i], GUIA[i + 1], GUIA[Math.min(GUIA.length - 1, i + 2)]];
-    const eixo = (k: 0 | 1, t: number) => 0.5 * (2 * b[k] + (c[k] - a[k]) * t + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t * t + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * t ** 3);
-    for (let t = 0; t < 1; t += 0.025) fina.push([eixo(0, t), eixo(1, t)]);
-  }
-  const ac = [0];
-  for (let i = 1; i < fina.length; i++) ac.push(ac[i - 1] + Math.hypot(fina[i][0] - fina[i - 1][0], fina[i][1] - fina[i - 1][1]));
-  const total = ac[ac.length - 1], giro = -Math.atan2(fina[8][1] - fina[0][1], fina[8][0] - fina[0][0]), saida: Ponto[] = [];
-  for (let i = 0, j = 0; i <= AMOSTRAS; i++) {
-    const alvo = (total * i) / AMOSTRAS;
-    while (j < ac.length - 2 && ac[j + 1] < alvo) j++;
-    const f = (alvo - ac[j]) / (ac[j + 1] - ac[j]), x = (fina[j][0] + (fina[j + 1][0] - fina[j][0]) * f - fina[0][0]) / total, y = (fina[j][1] + (fina[j + 1][1] - fina[j][1]) * f - fina[0][1]) / total;
-    saida.push([x * Math.cos(giro) - y * Math.sin(giro), x * Math.sin(giro) + y * Math.cos(giro)]);
+  const encolhe = 0.69, quartos = 6.3, fim = 1 - encolhe ** quartos, saida: Ponto[] = [[0, 0]];
+  for (let i = 1, x = 0, y = 0; i <= AMOSTRAS; i++) {
+    const giro = (Math.log(1 - fim * ((i - 0.5) / AMOSTRAS)) / Math.log(encolhe)) * (Math.PI / 2);
+    x += Math.cos(giro) / AMOSTRAS; y += Math.sin(giro) / AMOSTRAS;
+    saida.push([x, y]);
   }
   return saida;
 })();
-const GIRO_INICIAL = Math.atan2(GUIA[1][1] - GUIA[0][1], GUIA[1][0] - GUIA[0][0]);
 
 interface Eixo { x: number; y: number; giro: number; lado: 1 | -1; comprimento: number }
 function noEixo(e: Eixo, s: number): Ponto {
@@ -103,9 +99,12 @@ function sorteio(semente: number) {
 /** Guarda por onde o desenho já passou, para as linhas e as espirais menores não caírem umas sobre as outras. */
 class Ocupado {
   private celulas = new Map<number, Ponto[]>();
+  private soma: [number, number, number] = [0, 0, 0];
   constructor(private lado: number) {}
   private chave(x: number, y: number) { return Math.floor(x / this.lado) * 1048576 + Math.floor(y / this.lado); }
+  centro(): Ponto { return [this.soma[0] / this.soma[2], this.soma[1] / this.soma[2]]; }
   marcar(p: Ponto) {
+    this.soma[0] += p[0]; this.soma[1] += p[1]; this.soma[2]++;
     const k = this.chave(p[0], p[1]), c = this.celulas.get(k);
     if (!c) this.celulas.set(k, [p]); else if (c.length < 12) c.push(p);
   }
@@ -126,14 +125,22 @@ export function desenharEspiral(programa: Programa): Desenho {
   const nos: No[] = [], tracos: Traco[] = [];
   let semente = 2166136261;
   const misturar = (v: number) => { semente = Math.imul(semente ^ v, 16777619); };
-  const contar = (instrs: Instr[]): void => { for (const s of instrs) { misturar(s.linha * 31 + s.tipo.length); for (const f of classificar(s).filhos) contar(f); } };
+  let blocos = 0;
+  const contar = (instrs: Instr[]): void => {
+    for (const s of instrs) {
+      misturar(s.linha * 31 + s.tipo.length);
+      for (const f of classificar(s).filhos) if (f.length) { blocos++; contar(f); }
+    }
+  };
   contar(programa.corpo);
   const { rnd, entre, torto } = sorteio(semente);
-  const passo = 1 / Math.min(230, 120 + 7 * programa.corpo.length);
+  const passo = (1 + 0.12 * Math.min(4, blocos)) / Math.min(230, 150 + 5 * programa.corpo.length);
   let ramos = 0;
-  const linhas = new Ocupado(passo), espacos = new Ocupado(passo * 4);
+  const linhas = new Ocupado(passo), espacos = new Ocupado(FOLGA * 1.3);
 
-  function fiar(instrs: Instr[], e: Eixo, u: number, nivel: number) {
+  function fiar(instrs: Instr[], e: Eixo, letra: number, nivel: number) {
+    let u = letra;
+    const medir = (s: number) => { u = letra * (1.15 - 0.6 * Math.min(1, s / e.comprimento)); };
     const ligar = (de: Ponto, ate: Ponto, no: number, solto = false) => {
       tracos.push({ de, ate, no, solto, nivel });
       linhas.marcar(ate); linhas.marcar([(de[0] + ate[0]) / 2, (de[1] + ate[1]) / 2]);
@@ -141,19 +148,28 @@ export function desenharEspiral(programa: Programa): Desenho {
     const livre = (ps: Ponto[], de: Ponto) => ps.every((p) => !linhas.perto(p, u * 0.6, de));
     const ponta = (p: Ponto, ang: number, no: number) => {
       const q = mais(p, ang, u * entre(0.7, 1.05));
-      if (livre([q], p)) ligar(p, q, no, true);
+      if (!livre([q], p)) return;
+      const dobra = rnd() < 0.3 ? mais(q, ang + (rnd() < 0.5 ? 1 : -1) * entre(0.8, 1.4), u * entre(0.6, 0.9)) : null;
+      const segue = !!dobra && livre([dobra], q);
+      ligar(p, q, no, !segue);
+      if (segue) ligar(q, dobra!, no, true);
     };
     const poligono = (p: Ponto, ang: number, no: number): Ponto | null => {
       const k = [4, 4, 4, 4, 5, 5, 6][Math.floor(rnd() * 7)], r = (u * entre(0.8, 0.95)) / (2 * Math.sin(Math.PI / k)), c = mais(p, ang, r);
       const vs = Array.from({ length: k }, (_, i): Ponto => (i ? mais(c, ang + Math.PI + (2 * Math.PI * i) / k, r) : p));
       if (!livre(vs.slice(1), p)) return null;
       vs.forEach((v, i) => ligar(v, vs[(i + 1) % k], no));
-      if (rnd() < 0.4) { const j = 1 + Math.floor(rnd() * (k - 1)); ponta(vs[j], ang + Math.PI + (2 * Math.PI * j) / k, no); }
+      if (rnd() < 0.28) {
+        const j = 1 + Math.floor(rnd() * (k - 2)), [a, b] = [vs[j], vs[j + 1]], fora = Math.atan2((a[1] + b[1]) / 2 - c[1], (a[0] + b[0]) / 2 - c[0]), d = distancia(a, b);
+        const [a2, b2] = [mais(a, fora, d), mais(b, fora, d)];
+        if (livre([a2, b2], p)) { ligar(a, a2, no); ligar(a2, b2, no); ligar(b2, b, no); }
+      } else if (rnd() < 0.4) { const j = 1 + Math.floor(rnd() * (k - 1)); ponta(vs[j], ang + Math.PI + (2 * Math.PI * j) / k, no); }
       return vs[k > 4 && rnd() < 0.3 ? (k >> 1) + 1 : k >> 1];
     };
     const fio = (a: Ponto, b: Ponto, s0: number, s1: number, desvio: (s: number) => number, lado: number, no: number) => {
       let p = a, s = s0, antes = '';
       for (let volta = 0; volta < 160 && s1 - s > u * 2.2 && distancia(p, b) > u * 2.4; volta++) {
+        medir(s);
         for (let tentativa = 0; tentativa < 10; tentativa++) {
           const adiante = Math.min(s1, s + u * entre(2, 3)), rumo = direcao(e, adiante) + Math.PI / 2, alvo = mais(noEixo(e, adiante), rumo, desvio(adiante));
           const h = Math.atan2(alvo[1] - p[1], alvo[0] - p[0]), g = tentativa === 9 ? 1 : rnd(), h2 = h + torto(0.6);
@@ -190,30 +206,37 @@ export function desenharEspiral(programa: Programa): Desenho {
     };
     const trecho = (a: Ponto, b: Ponto, s0: number, s1: number, no: number) => {
       const largo = s1 - s0;
+      medir(s0);
       if (largo < u * 5 || rnd() < 0.12) return fio(a, b, s0, s1, () => 0, rnd() < 0.5 ? 1 : -1, no);
-      const teto = Math.min(entre(1.3, 2.6) * u * Math.min(1, largo / (u * 9)), e.comprimento * 0.022);
+      const teto = Math.min(entre(1.2, 2.4) * u * Math.min(1, largo / (u * 9)), e.comprimento * 0.02);
       for (const lado of [1, -1]) {
         const amp = teto * entre(0.8, 1.15), onda = entre(0.08, 0.16) / u, fase = entre(0, 6);
         fio(a, b, s0, s1, (s) => lado * amp * Math.min(1, 1.7 * Math.sin((Math.PI * (s - s0)) / largo)) * (1 + 0.22 * Math.sin(onda * s + fase)), lado, no);
       }
     };
 
-    const inicio = nos.length, onde: Ponto[] = [], lugar = (i: number) => (e.comprimento * (i + 0.55)) / instrs.length;
-    const partes = instrs.map(classificar);
+    const inicio = nos.length, onde: Ponto[] = [], partes = instrs.map(classificar);
+    const ultimo = partes.map((p) => p.filhos.some((f) => f.length)).lastIndexOf(true), meio = (i: number) => (i + 0.55) / instrs.length;
+    const vira = ultimo >= 0 && meio(ultimo) > ULTIMO_RAMO ? meio(ultimo) : 0;
+    const lugar = (i: number) => e.comprimento * (!vira ? meio(i) : i <= ultimo ? (meio(i) / vira) * ULTIMO_RAMO : ULTIMO_RAMO + ((meio(i) - vira) / (1 - vira)) * (1 - ULTIMO_RAMO));
     instrs.forEach((s, i) => {
-      const s0 = lugar(i), [x, y] = mais(noEixo(e, s0), direcao(e, s0) + Math.PI / 2, torto(u * 0.4));
+      const s0 = lugar(i);
+      medir(s0);
+      const [x, y] = mais(noEixo(e, s0), direcao(e, s0) + Math.PI / 2, torto(u * 0.4));
       onde.push([x, y]);
       nos.push({ x, y, linha: s.linha, tipo: partes[i].tipo, nivel });
     });
     let p = noEixo(e, 0), s = 0;
+    medir(0);
     if (!nivel) for (const [ang, d] of [[2.5, 4], [-2.35, 2.6]]) {
       const h = direcao(e, 0), q = mais(p, h + ang, u * d), m = mais(q, h + ang + torto(0.8), u);
       ligar(p, q, inicio); ligar(q, m, inicio); ponta(m, h + ang + 1.2, inicio); ponta(m, h + ang - 1, inicio);
     }
     const percorrer = (fim: Ponto, s1: number, no: number) => {
       while (s1 - s > u * 24) {
-        const meio = s + u * (rnd() < 0.35 ? entre(4, 8) : entre(8, 19)), q = mais(noEixo(e, meio), direcao(e, meio) + Math.PI / 2, torto(u * 0.8));
-        trecho(p, q, s, meio, no); p = q; s = meio;
+        medir(s);
+        const ate = s + u * (rnd() < 0.35 ? entre(4, 8) : entre(8, 19)), q = mais(noEixo(e, ate), direcao(e, ate) + Math.PI / 2, torto(u * 0.8));
+        trecho(p, q, s, ate, no); p = q; s = ate;
       }
       trecho(p, fim, s, s1, no); p = fim; s = s1;
     };
@@ -224,29 +247,28 @@ export function desenharEspiral(programa: Programa): Desenho {
 
     const comBloco = partes.map((_, i) => i).filter((i) => partes[i].filhos.some((f) => f.length));
     comBloco.forEach((i, k) => {
-      const vizinhos = [comBloco[k - 1], comBloco[k + 1]].filter((v) => v !== undefined).map((v) => Math.abs(v - i));
-      const folga = (e.comprimento / instrs.length) * Math.min(...vizinhos, 3), corpos = partes[i].filhos.filter((f) => f.length);
+      const folga = Math.min(...[comBloco[k - 1], comBloco[k + 1]].filter((v) => v !== undefined).map((v) => Math.abs(lugar(v) - lugar(i))), e.comprimento), corpos = partes[i].filhos.filter((f) => f.length);
       corpos.forEach((corpo) => {
-        const cheio = Math.min(e.comprimento * 0.44, Math.max(e.comprimento * 0.16, folga * 1.7)) * Math.min(1, 0.62 + 0.09 * corpo.length);
+        const cheio = Math.min(e.comprimento * 0.86, Math.max(e.comprimento * 0.3, folga * 2.6)) * Math.min(1, 0.78 + 0.05 * corpo.length);
         const muitos = ++ramos > RAMOS_DETALHADOS;
-        let melhor: Eixo | null = null, menos = Infinity;
+        let melhor: Eixo | null = null;
         if (muitos) melhor = { x: onde[i][0], y: onde[i][1], giro: direcao(e, lugar(i)) + (ramos % 2 ? 1.2 : -1.2), lado: ramos % 2 ? 1 : -1, comprimento: cheio };
-        else for (const tamanho of [1, 0.8, 0.62, 0.46]) {
-          for (const abre of [-1.5, -1.1, -0.7, 1.5, 1.1, 0.7, -2, 2]) for (const lado of [1, -1] as const) {
-            const giro = direcao(e, lugar(i)) + abre * e.lado, c: Eixo = { x: onde[i][0], y: onde[i][1], giro, lado, comprimento: cheio * tamanho };
-            let batidas = 0;
-            for (let t = 8; t <= 40; t++) if (espacos.perto(noEixo(c, (c.comprimento * t) / 40), u * 3.4)) batidas++;
-            if (batidas < menos) { menos = batidas; melhor = c; }
-            if (!menos) break;
+        else procurar: for (const folgado of [FOLGA * 1.25, FOLGA * 0.6, 0]) for (const tamanho of [1, 0.88, 0.76, 0.64, 0.52, 0.42, 0.32]) {
+          let longe = -1;
+          for (const abre of [-1.2, -0.8, -1.6, -2, -0.45, 1.3, 0.8, 1.8]) for (const lado of [1, -1] as const) {
+            const c: Eixo = { x: onde[i][0], y: onde[i][1], giro: direcao(e, lugar(i)) + abre * e.lado, lado, comprimento: cheio * tamanho };
+            if (folgado && Array.from({ length: 34 }, (_, t) => noEixo(c, (c.comprimento * (t + 7)) / 40)).some((q) => espacos.perto(q, folgado))) continue;
+            const d = distancia(noEixo(c, c.comprimento * 0.8), espacos.centro());
+            if (d > longe) { longe = d; melhor = c; }
           }
-          if (!menos) break;
+          if (longe >= 0) break procurar;
         }
-        if (melhor) fiar(corpo, melhor, muitos ? melhor.comprimento / 8 : u * 0.82, nivel + 1);
+        if (melhor) fiar(corpo, melhor, muitos ? melhor.comprimento / 8 : letra * Math.max(0.5, Math.min(0.93, Math.sqrt(melhor.comprimento / e.comprimento / 0.6))), nivel + 1);
       });
     });
   }
 
-  if (programa.corpo.length) fiar(programa.corpo, { x: 0, y: 0, giro: GIRO_INICIAL, lado: 1, comprimento: 1 }, passo, 0);
+  if (programa.corpo.length) fiar(programa.corpo, { x: 0, y: 0, giro: -1.9, lado: 1, comprimento: 1 }, passo, 0);
   const limites: Desenho['limites'] = tracos.length ? [Infinity, Infinity, -Infinity, -Infinity] : [-1, -1, 1, 1];
   for (const t of tracos) for (const [x, y] of [t.de, t.ate]) {
     limites[0] = Math.min(limites[0], x); limites[1] = Math.min(limites[1], y); limites[2] = Math.max(limites[2], x); limites[3] = Math.max(limites[3], y);

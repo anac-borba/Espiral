@@ -5,7 +5,7 @@ const METODOS_TEXTO = ['maiusculas', 'minusculas', 'aparar', 'tamanho', 'contem'
 import type { Op, Proto } from './compilador.ts';
 import { ErroEspiral } from './erros.ts';
 import {
-  Ambiente, MAX_ITENS, MAX_TEXTO, ehObjeto, ehQuantico, formatar, formatarNumero, iguais, lista, tipoDe, verdadeiro,
+  Ambiente, MAX_ITENS, MAX_MONTADO, MAX_TEXTO, ehObjeto, ehQuantico, formatar, formatarNumero, iguais, lista, tipoDe, verdadeiro,
   type Funcao, type Lista, type Nativa, type Quantico, type Valor,
 } from './valores.ts';
 
@@ -78,6 +78,7 @@ export class VM {
   private sortear: () => number;
   private linha = 0;
   private contador = 0;
+  private montado = 0;
   private andou = false;
   private criadas = 0;
   private arquivo: string | null = null;
@@ -214,7 +215,7 @@ export class VM {
         case 'NAO': this.pilha.push(this.mapearQuantico([this.tirar()], ([v]) => !verdadeiro(v))); break;
         case 'JUNTAR_TEXTO': {
           const partes = this.pilha.splice(this.pilha.length - (ins.a as number)) as Valor[];
-          this.pilha.push(this.textoAte(partes.map((v) => formatar(v))));
+          this.pilha.push(this.textoAte(partes.map((v) => this.escrito(v))));
           break;
         }
         case 'LISTA': this.pilha.push(lista(this.pilha.splice(this.pilha.length - (ins.a as number)) as Valor[])); break;
@@ -302,7 +303,7 @@ export class VM {
           const fila = this.canais.get(freq) ?? [];
           fila.push(valor);
           this.canais.set(freq, fila);
-          this.sinais.push({ passo: this.passos.length, de: this.tarefa.nome, frequencia: freq, valor: formatar(valor, true), linha: ins.linha });
+          this.sinais.push({ passo: this.passos.length, de: this.tarefa.nome, frequencia: freq, valor: this.escrito(valor, true), linha: ins.linha });
           for (const t of this.tarefas) if (t.esperando === freq) t.esperando = null;
           break;
         }
@@ -370,6 +371,13 @@ export class VM {
       }
     }
     return retorno;
+  }
+
+  /** Valor em texto. Listas e objetos grandes custam caro para montar, então o total montado tem um limite, como os passos. */
+  private escrito(v: Valor, dentro = false): string {
+    const t = formatar(v, dentro);
+    if (ehObjeto(v) && (this.montado += t.length) > MAX_MONTADO) this.erro('o programa montou texto demais; evite passar listas e objetos grandes para texto tantas vezes', true);
+    return t;
   }
 
   private textoAte(partes: string[]): string {
@@ -471,7 +479,7 @@ export class VM {
     this.quadros[c.quadro].amb = c.fora;
     this.pilha.length = c.altura;
     const valores: Record<string, string> = {};
-    for (const nome of c.fora.lembrados) valores[nome] = formatar(c.fora.vars.get(nome)!, true);
+    for (const nome of c.fora.lembrados) valores[nome] = this.escrito(c.fora.vars.get(nome)!, true);
     this.diario.push({ ciclo: c.numero, fim, valores, linha: this.linha });
   }
 
@@ -500,7 +508,7 @@ export class VM {
         case '!=': return !iguais(a, b);
         case '+':
           if (typeof a === 'number' && typeof b === 'number') return a + b;
-          if (typeof a === 'string' || typeof b === 'string') return this.textoAte([formatar(a), formatar(b)]);
+          if (typeof a === 'string' || typeof b === 'string') return this.textoAte([this.escrito(a), this.escrito(b)]);
           if (ehObjeto(a) && a.tipo === 'lista' && ehObjeto(b) && b.tipo === 'lista') return this.somarListas(a, b);
           break;
         case '-': case '*': case '/': case '%': case '<': case '>': case '<=': case '>=':
@@ -580,13 +588,13 @@ export class VM {
         case 'contem': aridade(1); return l.itens.some((x) => iguais(x, args[0]));
         case 'posicao': aridade(1); return l.itens.findIndex((x) => iguais(x, args[0]));
         case 'tamanho': aridade(0); return l.itens.length;
-        case 'juntar': return l.itens.map((x) => formatar(x)).join(args.length ? formatar(args[0]) : ', ');
+        case 'juntar': return l.itens.map((x) => this.escrito(x)).join(args.length ? this.escrito(args[0]) : ', ');
         case 'inverter': aridade(0); return lista([...l.itens].reverse());
         case 'ordenar':
           return lista([...l.itens].sort((a, b) => {
             if (args.length) return Number(this.chamarAgora(args[0], [a, b]));
             if (typeof a === 'number' && typeof b === 'number') return a - b;
-            return formatar(a).localeCompare(formatar(b), 'pt-BR');
+            return this.escrito(a).localeCompare(this.escrito(b), 'pt-BR');
           }));
         case 'mapear': aridade(1); return lista(l.itens.map((x) => this.chamarAgora(args[0], [x])));
         case 'filtrar': aridade(1); return lista(l.itens.filter((x) => this.decidir(this.chamarAgora(args[0], [x]))));
@@ -608,11 +616,11 @@ export class VM {
         case 'minusculas': return dono.toLocaleLowerCase('pt-BR');
         case 'aparar': return dono.trim();
         case 'tamanho': return [...dono].length;
-        case 'contem': aridade(1); return dono.includes(formatar(args[0]));
-        case 'dividir': return lista(dono.split(args.length ? formatar(args[0]) : ' '));
-        case 'trocar': aridade(2); return dono.split(formatar(args[0])).join(formatar(args[1]));
-        case 'comeca_com': aridade(1); return dono.startsWith(formatar(args[0]));
-        case 'termina_com': aridade(1); return dono.endsWith(formatar(args[0]));
+        case 'contem': aridade(1); return dono.includes(this.escrito(args[0]));
+        case 'dividir': return lista(dono.split(args.length ? this.escrito(args[0]) : ' '));
+        case 'trocar': aridade(2); return dono.split(this.escrito(args[0])).join(this.escrito(args[1]));
+        case 'comeca_com': aridade(1); return dono.startsWith(this.escrito(args[0]));
+        case 'termina_com': aridade(1); return dono.endsWith(this.escrito(args[0]));
         case 'repetir': {
           aridade(1);
           const n = args[0];
@@ -621,7 +629,7 @@ export class VM {
           return dono.repeat(n);
         }
         case 'fatiar': { const letras = [...dono]; return letras.slice(...this.intervaloFatia(args, letras.length)).join(''); }
-        case 'posicao': { aridade(1); const i = dono.indexOf(formatar(args[0])); return i < 0 ? -1 : [...dono.slice(0, i)].length; }
+        case 'posicao': { aridade(1); const i = dono.indexOf(this.escrito(args[0])); return i < 0 ? -1 : [...dono.slice(0, i)].length; }
       }
       this.erro(`um texto não tem o método ".${nome}()"${talvez(nome, METODOS_TEXTO)}`);
     }
@@ -651,9 +659,9 @@ export class VM {
       if (!vs.length) this.erro(`${f}() precisa de pelo menos um número`);
       return vs.map((v) => num(v, f));
     };
-    def('mostrar', 0, (args) => { this.escrever(args.map((a) => formatar(a)).join(' ')); return null; });
+    def('mostrar', 0, (args) => { this.escrever(args.map((a) => this.escrito(a)).join(' ')); return null; });
     def('perguntar', 0, (args) => {
-      const texto = args.map((a) => formatar(a)).join(' '), { perguntar, respostas } = this.op;
+      const texto = args.map((a) => this.escrito(a)).join(' '), { perguntar, respostas } = this.op;
       if (respostas && this.respondidas >= respostas.length) throw new PerguntaPendente(texto);
       const r = respostas ? respostas[this.respondidas++] : perguntar?.(texto) ?? null;
       if (r === null) this.erro('perguntar() ficou sem resposta');
@@ -667,11 +675,11 @@ export class VM {
       if (ehQuantico(v)) return v.opcoes.length;
       this.erro(`tamanho() não funciona com ${tipoDe(v)}`);
     });
-    def('texto', 1, ([v]) => formatar(v));
-    def('inspecionar', 1, ([v]) => formatar(v, true));
+    def('texto', 1, ([v]) => this.escrito(v));
+    def('inspecionar', 1, ([v]) => this.escrito(v, true));
     def('numero', 1, ([v]) => {
-      const n = typeof v === 'number' ? v : Number(String(formatar(v)).replace(',', '.'));
-      if (Number.isNaN(n)) this.erro(`não dá para converter ${formatar(v, true)} em número`);
+      const n = typeof v === 'number' ? v : Number(String(this.escrito(v)).replace(',', '.'));
+      if (Number.isNaN(n)) this.erro(`não dá para converter ${this.escrito(v, true)} em número`);
       return n;
     });
     def('tipo', 1, ([v]) => tipoDe(v));
@@ -696,7 +704,7 @@ export class VM {
     def('soma', 0, (args) => nums(args, 'soma').reduce((a, b) => a + b, 0));
     def('media', 0, (args) => { const vs = nums(args, 'media'); return vs.reduce((a, b) => a + b, 0) / vs.length; });
     def('valores', 1, ([v]) => { if (!ehObjeto(v) || v.tipo !== 'objeto') this.erro('valores() espera um objeto'); return lista([...v.campos.values()]); });
-    def('tem_campo', 2, ([v, nome]) => { if (!ehObjeto(v) || v.tipo !== 'objeto') this.erro('tem_campo() espera um objeto'); return v.campos.has(formatar(nome)); });
+    def('tem_campo', 2, ([v, nome]) => { if (!ehObjeto(v) || v.tipo !== 'objeto') this.erro('tem_campo() espera um objeto'); return v.campos.has(this.escrito(nome)); });
     def('formatar_numero', 1, ([v, c]) => formatarNumero(Number(num(v, 'formatar_numero').toFixed(casas(c, 2, 0)))));
   }
 }

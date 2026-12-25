@@ -14,6 +14,8 @@ export interface Quantico { tipo: 'quantico'; opcoes: Valor[] }
 /** Tamanhos máximos, iguais na máquina virtual e no WebAssembly, para um programa não derrubar a página. */
 export const MAX_ITENS = 10_000_000;
 export const MAX_TEXTO = 100_000_000;
+/** Total de letras que um programa pode montar a partir de listas e objetos. */
+export const MAX_MONTADO = 200_000_000;
 
 export class Ambiente {
   readonly vars = new Map<string, Valor>();

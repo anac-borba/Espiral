@@ -88,6 +88,7 @@ const REGRAS: Regra[] = [
   [/^código aninhado demais$/, () => 'code nested too deeply'],
   [/^expressão longa demais: divida em partes$/, () => 'expression too long: split it into parts'],
   [/^as casas decimais precisam ser um número inteiro de (-?\d+) a (\d+)$/, (a, b) => `decimal places must be a whole number from ${a} to ${b}`],
+  [/^o programa montou texto demais; evite passar listas e objetos grandes para texto tantas vezes$/, () => 'the program built too much text; avoid turning big lists and objects into text so many times'],
   [/^texto grande demais$/, () => 'text too large'],
   [/^um texto não tem o método "(.*)"$/, (m) => `a text has no method "${m}"`],
   [/^textos não têm o método "(.*)"$/, (m) => `texts have no method "${m}"`],

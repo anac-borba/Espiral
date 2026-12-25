@@ -119,3 +119,17 @@ test('frequência com nome vazio espera e responde como as outras', () => {
   assert.match(isolado('para i de 1 ate 3\n  x = sintonizar ""\nfim').erro!, /silêncio no sistema solar/);
   assert.deepEqual(isolado('func f()\n  emitir "", 7\nfim\ntransmitir f()\nmostrar(sintonizar "")').saida, ['7']);
 });
+
+test('texto que dobra de tamanho a cada passo para com uma explicação, em vez de travar a página', () => {
+  const fonte = 'memo = {}\nfunc fib(n)\n  se n < 2\n    retornar n\n  fim\n  chave = texto(memo)\n  se memo[chave] != nulo\n    retornar memo[chave]\n  fim\n  valor = fib(n - 1) + fib(n - 2)\n  memo[chave] = valor\n  retornar valor\nfim\ntentar\n  mostrar(fib(60))\ncapturar erro\n  mostrar("capturado")\nfim';
+  const inicio = performance.now(), r = executar(fonte);
+  assert.equal(r.erro?.message, 'Erro na linha 6: o programa montou texto demais; evite passar listas e objetos grandes para texto tantas vezes');
+  assert.deepEqual(r.saida, []);
+  assert.ok(performance.now() - inicio < 8000, `${(performance.now() - inicio).toFixed(0)} ms`);
+  assert.match(emIngles(r.erro!.message.replace('Erro na linha 6: ', '')), /^the program built too much text/);
+});
+
+test('mostrar muitas listas médias continua permitido', () => {
+  const r = executar('l = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]\npara i de 1 ate 20000\n  t = texto(l)\nfim\nmostrar(t.tamanho())', { gravar: false });
+  assert.equal(r.erro, null);
+});

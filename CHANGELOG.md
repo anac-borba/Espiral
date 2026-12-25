@@ -4,7 +4,9 @@ Todas as versões do projeto, da mais nova para a mais antiga.
 
 ## Próxima versão
 
-- Espiral redesenhada: em vez de pó, linhas finas e irregulares que se cruzam a cada instrução, com uma espiral menor para cada bloco. O trecho em execução acende em laranja, e o mesmo programa dá sempre o mesmo desenho.
+- Correção: um programa que passava um objeto cada vez maior para texto prendia a página. O total de texto montado a partir de listas e objetos agora tem um limite, com um erro que diz a linha.
+- Espiral redesenhada: em vez de pó, linhas finas e irregulares que se cruzam a cada instrução. As proporções seguem as paredes de escrita dos Nomai em Outer Wilds: volta e meia, letras que diminuem até o centro e um bloco para cada resposta, sempre do lado de fora.
+- A animação do playground ficou mais leve: as linhas paradas são pintadas uma vez só. O trecho em execução acende em laranja, e o mesmo programa dá sempre o mesmo desenho.
 - Correção: `sintonizar ""` (frequência com nome vazio) congelava a página para sempre. Achado pelo ataque novo com programas aleatórios.
 - Ataque com programas aleatórios (fuzzing) a cada mudança e em volume maior toda semana. Ele confere que nenhum erro do JavaScript escapa, que o WebAssembly e a máquina virtual concordam e que formatar não muda o resultado. Para repetir uma falha: `npm run ataque -- 1 SEMENTE`.
 - Correção: um laço vazio (`enquanto verdadeiro` seguido de `fim`) congelava a página para sempre, porque só linhas de dentro do laço contavam como passo.

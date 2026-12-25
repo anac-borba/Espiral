@@ -88,7 +88,7 @@ function novaAba() {
 }
 
 let desenho: Desenho | null = null, escrita = new Path2D(), juntas = new Path2D();
-let porNo: Path2D[] = [];
+let porNo: Path2D[] = [], fundo: HTMLCanvasElement | null = null;
 let lugares: [number, number][] = [];
 let aceso = new Map<number, number>();
 
@@ -97,10 +97,10 @@ const paleta = () => (noturno() ? { linha: '#dfe4ff', brilho: 'rgba(110, 128, 25
 
 /** Leva o desenho para o tamanho da tela e guarda os caminhos prontos: um com todas as linhas e um por instrução. */
 function prepararEscrita() {
-  escrita = new Path2D(); juntas = new Path2D(); porNo = []; lugares = [];
+  escrita = new Path2D(); juntas = new Path2D(); porNo = []; lugares = []; fundo = null;
   if (!desenho) return;
   const r = ceu.getBoundingClientRect(), [x0, y0, x1, y1] = desenho.limites;
-  const k = Math.min((r.width * 0.8) / Math.max(x1 - x0, 1e-6), (r.height * 0.66) / Math.max(y1 - y0, 1e-6), Math.min(r.width, r.height) * 0.86 / Math.max(x1 - x0, y1 - y0, 1e-6));
+  const k = Math.min((r.width * 0.84) / Math.max(x1 - x0, 1e-6), (r.height * 0.76) / Math.max(y1 - y0, 1e-6));
   const tela = (p: [number, number]): [number, number] => [r.width / 2 + (p[0] - (x0 + x1) / 2) * k, r.height / 2 + (p[1] - (y0 + y1) / 2) * k];
   const junta = Math.min(1.15, desenho.passo * k * 0.2);
   porNo = desenho.nos.map(() => new Path2D());
@@ -120,17 +120,28 @@ function ajustarCanvas() {
   pintar();
 }
 
+/** As linhas paradas e o brilho são pintados uma vez só; a animação só desenha por cima o que está aceso. */
+function pintarFundo(): HTMLCanvasElement {
+  const f = document.createElement('canvas'), c = f.getContext('2d')!, cor = paleta(), dpr = Math.min(devicePixelRatio || 1, 2);
+  f.width = ceu.width; f.height = ceu.height;
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.lineCap = c.lineJoin = 'round'; c.lineWidth = 1;
+  c.strokeStyle = c.fillStyle = cor.linha;
+  if (cor.brilho) { c.shadowColor = cor.brilho; c.shadowBlur = 9 * dpr; }
+  c.stroke(escrita);
+  c.shadowBlur = 0;
+  c.fill(juntas);
+  return f;
+}
+
 function pintar() {
   const r = ceu.getBoundingClientRect();
   g.clearRect(0, 0, r.width, r.height);
   if (!desenho) return;
   const cor = paleta();
-  g.lineCap = g.lineJoin = 'round'; g.lineWidth = 1;
-  g.strokeStyle = g.fillStyle = cor.linha;
-  if (cor.brilho) { g.shadowColor = cor.brilho; g.shadowBlur = 9 * Math.min(devicePixelRatio || 1, 2); }
-  g.stroke(escrita);
-  g.shadowBlur = 0;
-  g.fill(juntas);
+  fundo ??= pintarFundo();
+  g.drawImage(fundo, 0, 0, r.width, r.height);
+  g.lineCap = g.lineJoin = 'round';
   g.strokeStyle = g.fillStyle = cor.luz;
   lugares.forEach(([x, y], i) => {
     const luz = aceso.get(i) ?? 0;
@@ -379,6 +390,7 @@ $('compartilhar').onclick = async () => {
 $('tema').onclick = () => {
   const noite = !noturno();
   if (noite) document.documentElement.dataset.tema = 'noite'; else delete document.documentElement.dataset.tema;
+  fundo = null;
   try { localStorage.setItem('espiral-tema', noite ? 'noite' : 'dia'); } catch { /* sem armazenamento */ }
   pintar();
 };
