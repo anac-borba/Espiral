@@ -4,6 +4,8 @@ Todas as versões do projeto, da mais nova para a mais antiga.
 
 ## Próxima versão
 
+- Acessibilidade: a página passa no axe (WCAG 2.1 AA) no celular e no computador, no claro e no escuro, e o CI barra qualquer problema novo.
+- A saída do programa pode ser percorrida pelo teclado, e os textos verdes e laranja têm mais contraste.
 - Tratamento de erros: `tentar ... capturar erro ... fim`, com `erro.mensagem` e `erro.linha`. `supernova` e `escapar` atravessam o bloco.
 - `importar "arquivo.esp"` traz as funções e variáveis de outro arquivo. Erros dizem em que arquivo aconteceram.
 - `perguntar("Seu nome?")` espera uma resposta, no terminal, no playground e no VS Code.
