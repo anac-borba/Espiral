@@ -130,7 +130,7 @@ code → lexer → parser → syntax tree → compiler → bytecode → virtual 
 
 Besides the virtual machine, programs with numbers, text, lists, objects and cycles compile straight to **binary WebAssembly** ([`src/wasm.ts`](src/wasm.ts)), with no libraries: the compiler works out the type of every variable ([`src/wasm-tipos.ts`](src/wasm-tipos.ts)) and writes the module bytes itself. Functions, recursion, `se`, `enquanto`, `para`, `parar`, `continuar`, the math functions, the text methods and the list methods, including `mapear`, `filtrar`, `reduzir` and `ordenar` with a short function, become WebAssembly code. Text operations use JavaScript's own strings. The VM's errors (division by zero, missing position, empty list, infinite loop) are detected too, with the same message and the same line.
 
-Anything not compiled yet (objects, `nulo`, lists with mixed types, functions stored in variables, cycles, quantum values, signals, `tentar`, `importar`, `perguntar`) is rejected with the reason and line, and the program runs on the VM. The tests run every program on both, plus 600 randomly generated ones, and require the same output and the same error.
+Anything not compiled yet (`nulo`, objects that gain fields after creation, lists with mixed types, functions stored in variables, quantum values, signals, `tentar`, `importar`, `perguntar`) is rejected with the reason and line, and the program runs on the VM. The tests run every program on both, plus 600 randomly generated ones, and require the same output and the same error.
 
 | Program | VM | WebAssembly | Faster |
 | --- | --- | --- | --- |
@@ -151,6 +151,7 @@ Measured on Node 22, including compiling and instantiating the module, with time
 ## Tools
 
 - **Type checker**: infers types without annotations and catches errors before running, such as adding text to a number or using a variable after the loop it lived in.
+- **Profiler** ([`src/perfil.ts`](src/perfil.ts)): shows which lines and functions take the time and how often each one ran. In the terminal, `--perfil`; in the playground, the **Desempenho** tab.
 - **Formatter** and an interactive **REPL** (`npm run espiral` with no file).
 - **Error messages and warnings in English**, with `--en` or `LANG=en_US` in the terminal and automatically in VS Code when it is set to English. A test checks that every message triggered by the test suite has a translation.
 - **VS Code extension** ([`vscode/`](vscode)): colors, errors as you type, completion, hovers, go to definition and formatting, all from a **language server (LSP)** that also works in Neovim, Helix and Zed. It includes a **debugger** with breakpoints, variables and stepping backwards, which replays the execution recorded by the virtual machine.

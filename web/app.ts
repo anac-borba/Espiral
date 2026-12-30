@@ -184,10 +184,11 @@ async function rodar() {
   prepararEscrita();
   if (expedicao) return verificar(fonte);
   const origem = { arquivo: arquivos[0].nome, ler: lerAba };
+  const respostas: (string | null)[] = [];
   let r = executar(fonte, { ...origem, respostas: [] });
   if (r.pergunta !== null) {
     pintar();
-    r = await executarPerguntando(fonte, origem, perguntar);
+    r = await executarPerguntando(fonte, origem, async (texto, ate) => { const resposta = await perguntar(texto, ate); respostas.push(resposta); return resposta; });
     if (vez !== execucao) return;
   }
   saida.classList.remove('ok');
@@ -196,7 +197,8 @@ async function rodar() {
   saida.innerHTML = r.erro
     ? (linhas ? linhas + '\n' : '') + esc(r.erro.message)
     : (linhas || '<span class="meta">(nada foi mostrado)</span>') + `\n<span class="meta">${r.totalPassos} passos${r.truncado ? ' · linha do tempo resumida' : ''}</span>`;
-  ultimo = r; preencherDetalhes();
+  ultimo = r; medir = { fonte, respostas }; preencherDetalhes();
+  if (painel === 'perfil') mostrarPerfil();
   animar(r.passos);
 }
 
@@ -227,6 +229,8 @@ async function rodarWasm() {
 }
 
 let ultimo: Resultado | null = null, painel = '';
+/** O programa que a aba Desempenho mede quando é aberta, com as respostas já dadas. */
+let medir: { fonte: string; respostas: (string | null)[] } | null = null;
 const NOMES_FIM: Record<string, string> = { normal: 'fim', supernova: 'supernova', sol: 'sol explodiu', escapar: 'escapou' };
 function preencherDetalhes() {
   if (!ultimo) return;
@@ -250,10 +254,25 @@ function mostrarPasso() {
     pintar();
   }
 }
+/** Roda de novo sem gravar a linha do tempo, que pesaria na medida, e mostra onde o tempo foi gasto. */
+function mostrarPerfil() {
+  if (!medir) return;
+  const { fonte, respostas } = medir, p = executar(fonte, { arquivo: arquivos[0].nome, ler: lerAba, respostas, gravar: false, perfil: true }).perfil;
+  if (!p) return;
+  const fontes = new Map(arquivos.map((a) => [a.nome, a.fonte.split('\n')]));
+  const parte = (v: number) => `${(p.ms ? (100 * v) / p.ms : 0).toFixed(1)}%`;
+  const item = (l: string, cod: string, v: string, ms: number) => `<li style="--parte:${parte(ms)}"><span class="l">${l}</span><span class="cod">${esc(cod)}</span><span class="v">${v}</span><span class="p">${parte(ms).replace('.', ',')}</span></li>`;
+  const vezes = (n: number) => `${n.toLocaleString('pt-BR')}×`;
+  $('perfil-resumo').textContent = `${p.ms.toFixed(p.ms < 10 ? 1 : 0).replace('.', ',')} ms na máquina virtual`;
+  $('perfil-linhas').innerHTML = p.linhas.slice(0, 8).map((l) => item(String(l.linha), (fontes.get(l.arquivo ?? arquivos[0].nome)?.[l.linha - 1] ?? '').trim(), vezes(l.vezes), l.ms)).join('');
+  $('perfil-titulo').hidden = p.funcoes.length < 2;
+  $('perfil-funcoes').innerHTML = p.funcoes.length < 2 ? '' : p.funcoes.slice(0, 8).map((f) => item(f.linha ? String(f.linha) : '', f.nome, vezes(f.chamadas), f.proprio)).join('');
+}
 function abrirPainel(nome: string) {
   painel = painel === nome ? '' : nome;
   $('det').hidden = !painel;
   document.querySelectorAll<HTMLElement>('#det-abas button, #det > div').forEach((el) => el.classList.toggle('ativa', el.dataset.p === painel));
+  if (painel === 'perfil') mostrarPerfil();
   if (painel === 'tempo') mostrarPasso(); else { aceso.clear(); pintar(); }
 }
 document.querySelectorAll<HTMLButtonElement>('#det-abas button').forEach((b) => (b.onclick = () => abrirPainel(b.dataset.p!)));

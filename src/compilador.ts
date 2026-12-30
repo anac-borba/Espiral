@@ -13,6 +13,8 @@ export interface Op {
 /** Função compilada: seu bytecode, constantes e parâmetros. */
 export interface Proto {
   nome: string;
+  /** Linha em que a função foi escrita; zero no programa principal. */
+  linha: number;
   params: string[];
   codigo: Op[];
   constantes: Valor[];
@@ -37,8 +39,8 @@ export class Compilador {
   private dentroDeFuncao: boolean;
   private temporarios = 0;
 
-  private constructor(nome: string, params: string[], dentroDeFuncao: boolean, private arquivo: string | null) {
-    this.proto = { nome, params, codigo: [], constantes: [], protos: [], arquivo };
+  private constructor(nome: string, params: string[], dentroDeFuncao: boolean, private arquivo: string | null, linha = 0) {
+    this.proto = { nome, linha, params, codigo: [], constantes: [], protos: [], arquivo };
     this.dentroDeFuncao = dentroDeFuncao;
   }
 
@@ -253,7 +255,7 @@ export class Compilador {
   }
 
   private funcao(f: Extract<Expr, { tipo: 'funcao' }>) {
-    const c = new Compilador(f.nome ?? 'anônima', f.params, true, this.arquivo);
+    const c = new Compilador(f.nome ?? 'anônima', f.params, true, this.arquivo, f.linha);
     c.temporarios = this.temporarios + 1000;
     c.instrucoes(f.corpo);
     c.emitir('CONST', c.constante(null), undefined, f.linha);

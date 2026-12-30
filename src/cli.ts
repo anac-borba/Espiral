@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { verificar } from './analise.ts';
 import { leitorDeDisco } from './arquivos.ts';
 import { formatar } from './formatador.ts';
-import { desmontar, ErroEspiral, executar, executarWasm, ligar } from './index.ts';
+import { desmontar, ErroEspiral, executar, executarWasm, ligar, relatorio } from './index.ts';
 import { traduzir, type Idioma } from './ingles.ts';
 import { perguntarNoTerminal } from './perguntar.ts';
 import { iniciarRepl } from './repl.ts';
@@ -17,8 +17,16 @@ const ler = (f?: string) => {
 };
 const origem = (f: string) => ({ arquivo: resolve(f), ler: leitorDeDisco(resolve(f)) });
 /** Roda na máquina virtual, mostrando cada linha na hora em que o programa a escreve. */
-function rodar(f: string, semente?: number) {
-  const r = executar(ler(f), { ...origem(f), gravar: false, semente: semente ?? 22, aoEscrever: (l) => console.log(l), perguntar: perguntarNoTerminal });
+function rodar(f: string, semente?: number, perfil = false) {
+  const r = executar(ler(f), { ...origem(f), perfil, gravar: false, semente: semente ?? 22, aoEscrever: (l) => console.log(l), perguntar: perguntarNoTerminal });
+  if (r.perfil) {
+    const linhas = new Map<string, string[]>();
+    console.log('\n' + relatorio(r.perfil, (arquivo, linha) => {
+      const nome = arquivo ?? f;
+      if (!linhas.has(nome)) linhas.set(nome, ler(resolve(f, '..', arquivo ?? resolve(f))).split('\n'));
+      return linhas.get(nome)![linha - 1] ?? '';
+    }));
+  }
   if (r.erro) { console.error('\n' + r.erro.em(idioma)); process.exit(1); }
 }
 
@@ -46,5 +54,5 @@ else if (args[0] === 'verificar') {
   if (args.includes('--bytecode')) {
     try { console.log(desmontar(ligar(ler(args[0]), origem(args[0])).proto) + '\n'); } catch (e) { if (!(e instanceof ErroEspiral)) throw e; }
   }
-  rodar(args[0], i >= 0 ? Number(args[i + 1]) : undefined);
+  rodar(args[0], i >= 0 ? Number(args[i + 1]) : undefined, args.includes('--perfil'));
 }

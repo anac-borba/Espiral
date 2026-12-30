@@ -2,11 +2,13 @@ import { Compilador, desmontar, type Proto } from './compilador.ts';
 import { ErroEspiral } from './erros.ts';
 import { Parser } from './parser.ts';
 import { ligar, type Origem } from './modulos.ts';
+import type { Perfil } from './perfil.ts';
 import { PerguntaPendente, VM, type EntradaDiario, type EventoCiclo, type EventoSinal, type Opcoes, type Passo } from './vm.ts';
 
 export { ErroEspiral, Parser, Compilador, desmontar, VM };
 export { emIngles, traduzir, type Idioma } from './ingles.ts';
 export { ligar, type Arquivo, type Leitor, type Origem } from './modulos.ts';
+export { relatorio, type No, type Perfil } from './perfil.ts';
 export type { Passo, EntradaDiario, EventoCiclo, EventoSinal, Opcoes };
 
 export interface Resultado {
@@ -21,11 +23,14 @@ export interface Resultado {
   bytecode: string;
   /** Texto do `perguntar` que parou a execução, se as `respostas` acabaram. */
   pergunta: string | null;
+  /** Onde o tempo foi gasto, quando `perfil` foi pedido. */
+  perfil: Perfil | null;
 }
 
 /** Compila e executa um programa, devolvendo a saída e a gravação completa da execução. */
 export function executar(fonte: string, opcoes: Opcoes & Origem = {}): Resultado {
   const vm = new VM(opcoes);
+  let perfil: Perfil | null = null;
   let erro: ErroEspiral | null = null, proto: Proto | null = null, pergunta: string | null = null;
   const rastro = Error.stackTraceLimit;
   Error.stackTraceLimit = 0;
@@ -38,11 +43,12 @@ export function executar(fonte: string, opcoes: Opcoes & Origem = {}): Resultado
     else if (e instanceof RangeError) erro = new ErroEspiral('execucao', 'a memória acabou (recursão profunda demais?)', 0);
     else throw e;
   } finally {
+    perfil = vm.perfil?.resultado() ?? null;
     Error.stackTraceLimit = rastro;
   }
   return {
     saida: vm.saida, erro, passos: vm.passos, eventos: vm.eventos, diario: vm.diario, sinais: vm.sinais,
-    totalPassos: vm.totalPassos, truncado: vm.truncado, bytecode: proto ? desmontar(proto) : '', pergunta,
+    totalPassos: vm.totalPassos, truncado: vm.truncado, bytecode: proto ? desmontar(proto) : '', pergunta, perfil,
   };
 }
 

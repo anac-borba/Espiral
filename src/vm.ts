@@ -3,6 +3,7 @@ import { talvez } from './sugestao.ts';
 const METODOS_LISTA = ['adicionar', 'remover', 'contem', 'posicao', 'tamanho', 'juntar', 'inverter', 'ordenar', 'mapear', 'filtrar', 'reduzir', 'primeiro', 'ultimo', 'fatiar', 'unicos', 'algum', 'todos', 'encontrar', 'contar'];
 const METODOS_TEXTO = ['maiusculas', 'minusculas', 'aparar', 'tamanho', 'contem', 'dividir', 'trocar', 'comeca_com', 'termina_com', 'repetir', 'fatiar', 'posicao'];
 import type { Op, Proto } from './compilador.ts';
+import { Perfilador, type No } from './perfil.ts';
 import { ErroEspiral } from './erros.ts';
 import {
   Ambiente, MAX_CICLOS, MAX_ITENS, MAX_MONTADO, MAX_TEXTO, ehObjeto, ehQuantico, formatar, formatarNumero, iguais, lista, tipoDe, sorteador, verdadeiro,
@@ -20,6 +21,8 @@ export interface Opcoes {
   /** Gravar cada passo para o depurador que volta no tempo. */
   gravar?: boolean;
   maxGravacoes?: number;
+  /** Medir o tempo de cada linha e de cada função. */
+  perfil?: boolean;
   /** Chamada a cada linha escrita, para quem mostra a saída enquanto o programa roda. */
   aoEscrever?: (linha: string) => void;
   /** Responde a `perguntar` na hora. Nulo quando não há mais respostas. */
@@ -46,7 +49,7 @@ export interface Passo {
 export interface EntradaDiario { ciclo: number; fim: 'normal' | 'supernova' | 'sol' | 'escapar'; valores: Record<string, string>; linha: number }
 export interface EventoCiclo { passo: number; ciclo: number; linha: number }
 
-interface Quadro { proto: Proto; ip: number; amb: Ambiente; base: number }
+interface Quadro { proto: Proto; ip: number; amb: Ambiente; base: number; no?: No }
 interface RegistroCiclo { quadro: number; fimVolta: number; saida: number; numero: number; altura: number; fora: Ambiente; passos: number; linha: number; tentativas: number }
 /** Um `tentar` em andamento: o estado para onde voltar se algo der errado dentro dele. */
 interface Tentativa { quadro: number; captura: number; altura: number; ciclos: number; amb: Ambiente }
@@ -84,11 +87,13 @@ export class VM {
   readonly eventos: EventoCiclo[] = [];
   readonly diario: EntradaDiario[] = [];
   readonly sinais: EventoSinal[] = [];
+  readonly perfil: Perfilador | null;
   truncado = false;
 
   constructor(opcoes: Opcoes = {}) {
     this.op = { semente: 22, passosPorCiclo: 220_000, maxCiclos: MAX_CICLOS, maxPassos: 5_000_000, gravar: true, maxGravacoes: 20_000, ...opcoes };
     this.sortear = sorteador(this.op.semente);
+    this.perfil = opcoes.perfil ? new Perfilador() : null;
     this.registrarNativas();
   }
 
@@ -97,7 +102,7 @@ export class VM {
   executar(principal: Proto) {
     this.tarefas = [];
     this.canais.clear();
-    const main = this.novaTarefa('principal', { proto: principal, ip: 0, amb: this.globais, base: 0 });
+    const main = this.novaTarefa('principal', { proto: principal, ip: 0, amb: this.globais, base: 0, no: this.perfil?.raiz });
     let vez = 0;
     while (true) {
       const vivas = this.tarefas.filter((t) => !t.terminada);
@@ -196,6 +201,7 @@ export class VM {
           const volta = (ins.a as number) < q.ip;
           q.ip = ins.a as number;
           if (!volta) break;
+          this.perfil?.ir(q.no!, this.arquivo, ins.linha, true);
           if (!this.andou) { this.fatia--; this.contarPasso(); }
           this.andou = false;
           break;
@@ -251,6 +257,7 @@ export class VM {
           this.pilha.length = fim.base;
           while (this.ciclos.length && this.ciclos[this.ciclos.length - 1].quadro >= this.quadros.length) this.ciclos.pop();
           while (this.tentativas.length && this.tentativas[this.tentativas.length - 1].quadro >= this.quadros.length) this.tentativas.pop();
+          if (this.perfil) this.voltarAoPerfil();
           if (this.quadros.length >= ate) this.pilha.push(retorno);
           break;
         }
@@ -319,7 +326,7 @@ export class VM {
           if (this.tarefas.length >= 200) this.erro('sinais demais transmitidos ao mesmo tempo (limite de 200)');
           const amb = new Ambiente(f.ambiente);
           f.proto.params.forEach((p, i) => amb.vars.set(p, args[i]));
-          this.novaTarefa(`${f.proto.nome}#${this.criadas}`, { proto: f.proto, ip: 0, amb, base: 0 });
+          this.novaTarefa(`${f.proto.nome}#${this.criadas}`, { proto: f.proto, ip: 0, amb, base: 0, no: this.entrar(q, f.proto) });
           break;
         }
         case 'IMPORTAR': {
@@ -327,7 +334,7 @@ export class VM {
           if (this.modulos.get(id)?.pronto) { this.pilha.push(null); break; }
           const amb = new Ambiente();
           this.modulos.set(id, { amb, pronto: false });
-          this.quadros.push({ proto, ip: 0, amb, base: this.pilha.length });
+          this.quadros.push({ proto, ip: 0, amb, base: this.pilha.length, no: this.perfil?.entrar(q.no!, id.split(/[\\/]/).pop()!, 0) });
           break;
         }
         case 'TRAZER': {
@@ -423,8 +430,16 @@ export class VM {
     return false;
   }
 
+  private entrar(de: Quadro, proto: Proto) { return this.perfil?.entrar(de.no!, proto.nome, proto.linha); }
+  /** Depois de uma chamada, o tempo volta a ser da linha que chamou. */
+  private voltarAoPerfil() {
+    const q = this.quadros[this.quadros.length - 1];
+    if (q) this.perfil!.ir(q.no!, q.proto.arquivo, q.proto.codigo[q.ip - 1].linha, false);
+  }
+
   private aoMudarDeLinha(linha: number) {
     this.andou = true;
+    if (this.perfil) this.perfil.ir(this.quadros[this.quadros.length - 1].no!, this.arquivo, linha, true);
     if (this.contarPasso()) return;
     if (!this.op.gravar || this.arquivo) return;
     if (this.passos.length >= this.op.maxGravacoes) { this.truncado = true; return; }
@@ -554,7 +569,7 @@ export class VM {
     if (this.quadros.length > 400) this.erro('a pilha de chamadas estourou (recursão sem fim?)');
     const amb = new Ambiente(fn.ambiente);
     fn.proto.params.forEach((p, i) => amb.vars.set(p, args[i]));
-    this.quadros.push({ proto: fn.proto, ip: 0, amb, base: this.pilha.length });
+    this.quadros.push({ proto: fn.proto, ip: 0, amb, base: this.pilha.length, no: this.entrar(this.quadros[this.quadros.length - 1], fn.proto) });
   }
 
   /** Chama uma função da linguagem a partir de uma nativa (mapear, filtrar, ordenar...). */
