@@ -16,6 +16,10 @@ permissions:
 jobs:
   publicar:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     defaults:
       run:
         working-directory: vscode
@@ -30,6 +34,10 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run pacote
+      - name: Selo de origem
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: vscode/espiral.vsix
       - name: Visual Studio Marketplace
         if: env.VSCE_PAT != ''
         run: npx vsce publish --packagePath espiral.vsix
