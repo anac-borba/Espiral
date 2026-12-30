@@ -1,15 +1,14 @@
 import type { Expr, Instr, Programa } from './ast.ts';
 import { ErroEspiral } from './erros.ts';
-import { formatarNumero, MAX_ITENS, MAX_TEXTO } from './valores.ts';
+import { formatarNumero, MAX_CICLOS, MAX_ITENS, MAX_TEXTO, sorteador } from './valores.ts';
 import {
-  BOOL, conferirCriacao, corpoCurto, Inferencia, NaoCompilavel, nomeDoTipo, nomesAtribuidos, NUM, TEXTO, type FuncaoExpr, type Tipo,
+  BOOL, chaveFixa, conferirCriacao, corpoCurto, Inferencia, listaDe, NaoCompilavel, nomeDoTipo, nomesAtribuidos, NUM, TEXTO,
+  type FuncaoExpr, type Lista, type Objeto, type Tipo,
 } from './wasm-tipos.ts';
 
 export type Compilacao =
   | { ok: true; bytes: Uint8Array }
   | { ok: false; motivo: string; linha: number };
-
-type Lista = Extract<Tipo, { k: 'lista' }>;
 
 const T_I32 = 0x7f, T_F64 = 0x7c, T_TEXTO = 0x6f, T_REF_NULA = 0x63;
 const OP = {
@@ -64,13 +63,17 @@ const IMPORTS = {
   repetir_livre: [[X, N, I], [X]], unir: [[X, X, I], [X]], repetir: [[X, N, I], [X]], maiusculas: [[X], [X]], minusculas: [[X], [X]], aparar: [[X], [X]],
   contem: [[X, X], [I]], comeca_com: [[X, X], [I]], termina_com: [[X, X], [I]], posicao: [[X, X], [N]], trocar: [[X, X, X], [X]],
   fatiar: [[X, N, N], [X]], dividir: [[X, X], [I]], pedaco: [[I], [X]],
+  sortear: [[N, N], [N]], muitas_voltas: [[I], []],
   chave_num: [[N], []], chave_texto: [[X], []], ordenar: [[], []], ordem: [[I], [I]],
 } satisfies Record<string, [number[], number[]]>;
 type Importada = keyof typeof IMPORTS;
 const NOMES_IMPORTS = Object.keys(IMPORTS) as Importada[];
 const IMP = Object.fromEntries(NOMES_IMPORTS.map((n, i) => [n, i])) as Record<Importada, number>;
 
-const ERRO = { passos: 1, divisao: 2, passoZero: 3, raiz: 4, listaVazia: 5, intervalo: 6, minimo: 7, maximo: 8, soma: 9, media: 10, lista: 11 };
+const ERRO = { passos: 1, divisao: 2, passoZero: 3, raiz: 4, listaVazia: 5, intervalo: 6, minimo: 7, maximo: 8, soma: 9, media: 10, lista: 11, sol: 12 };
+
+/** O sol explodiria neste ciclo. Só a máquina virtual conta os passos linha a linha, então o programa recomeça nela. */
+export class SolExplodiria extends Error {}
 export const ERROS: Record<number, (maxPassos: number) => string> = {
   1: (m) => `o programa passou de ${m.toLocaleString('pt-BR')} passos; talvez haja um laço infinito`,
   2: () => 'divisão por zero',
@@ -103,15 +106,24 @@ export function compilarWasm(programa: Programa): Compilacao {
   }
 }
 
-const COMBUSTIVEL = 1;
+/** As primeiras variáveis globais do módulo: os dois limites, que vêm de fora, e o que os ciclos acompanham. */
+const LIMITE_SOL = 1, COMBUSTIVEL = 2, PISO = 3, NUMERO = 4, FIXAS = 5;
+
+function temCiclo(corpo: Instr[]): boolean {
+  return corpo.some((s) => s.tipo === 'ciclo' || (s.tipo === 'funcDecl' && temCiclo(s.funcao.corpo)) || ('corpo' in s && temCiclo(s.corpo)) || (s.tipo === 'se' && (s.ramos.some((r) => temCiclo(r.corpo)) || (!!s.senao && temCiclo(s.senao)))));
+}
 
 class Gerador {
   readonly tipos: Inferencia;
+  /** Com ciclos, cada instrução gasta um passo, para nunca contar menos que a máquina virtual. */
+  readonly comCiclos: boolean;
   private funcoes = new Map<string, FuncaoExpr>();
   private indiceFuncao = new Map<string, number>();
   private globais = new Map<string, number>();
   private constantes = new Map<string, number>();
   private listas = new Map<string, { item: Tipo; vetor: number; estrutura: number }>();
+  private objetos = new Map<string, number>();
+  private marcas = new Map<string, number>();
   /** Definições da seção de tipos, na ordem dos índices. */
   private definicoes: number[][] = [];
   private assinaturas = new Map<string, number>();
@@ -119,6 +131,7 @@ class Gerador {
   private apoios = new Map<string, { indice: number; assinatura: number; corpo: number[] }>();
 
   constructor(private programa: Programa) {
+    this.comCiclos = temCiclo(programa.corpo);
     for (const s of programa.corpo) {
       if (s.tipo === 'importar') throw new NaoCompilavel('"importar" ainda não é compilado para WebAssembly', s.linha);
       if (s.tipo !== 'funcDecl') continue;
@@ -137,7 +150,15 @@ class Gerador {
     }
     this.tipos = new Inferencia(this.funcoes, programa);
     conferirCriacao(programa, this.funcoes, nomes);
-    for (const n of nomes) this.globais.set(n, this.globais.size + COMBUSTIVEL + 1);
+    for (const n of nomes) this.globais.set(n, this.globais.size + FIXAS);
+    const marcar = (corpo: Instr[]) => {
+      for (const s of corpo) {
+        if (s.tipo === 'lembrar' && !this.marcas.has(s.nome)) this.marcas.set(s.nome, FIXAS + nomes.size + this.marcas.size);
+        if ('corpo' in s) marcar(s.corpo);
+        if (s.tipo === 'se') { s.ramos.forEach((r) => marcar(r.corpo)); if (s.senao) marcar(s.senao); }
+      }
+    };
+    marcar(principal);
   }
 
   modulo(): Uint8Array {
@@ -164,15 +185,18 @@ class Gerador {
     const imports = [
       ...NOMES_IMPORTS.map((n, i) => [...nome('env'), ...nome(n), 0x00, ...uleb(importados[i])]),
       [...nome('env'), ...nome('passos'), 0x03, T_F64, 0x00],
+      [...nome('env'), ...nome('sol'), 0x03, T_F64, 0x00],
     ];
-    const zerada = (t: Tipo) => (t.k === 'num' ? [OP.f64_const, ...f64(0)] : t.k === 'bool' ? [OP.i32_const, 0] : [OP.ref_null, ...this.valtype(t).slice(t.k === 'lista' ? 1 : 0)]);
+    const zerada = (t: Tipo) => (t.k === 'num' ? [OP.f64_const, ...f64(0)] : t.k === 'bool' ? [OP.i32_const, 0] : [OP.ref_null, ...this.valtype(t).slice(t.k === 'texto' ? 0 : 1)]);
     const globais = [
       [T_F64, 0x01, OP.global_get, 0, OP.end],
+      ...[PISO, NUMERO].map(() => [T_F64, 0x01, OP.f64_const, ...f64(0), OP.end]),
       ...[...this.globais.keys()].map((n) => { const t = this.tipoGlobal(n); return [...this.valtype(t), 0x01, ...zerada(t), OP.end]; }),
+      ...[...this.marcas].map(() => [T_I32, 0x01, OP.i32_const, 0, OP.end]),
       ...[...this.constantes].map(() => [T_TEXTO, 0x01, OP.ref_null, T_TEXTO, OP.end]),
     ];
-    // Com listas, os tipos formam um grupo só, em que uma lista pode citar outra. Sem listas, o módulo serve até para navegadores antigos.
-    const tipos = this.listas.size ? [0x01, 0x4e, ...vetor(this.definicoes)] : vetor(this.definicoes);
+    // Com listas ou objetos, os tipos formam um grupo só, em que um pode citar outro. Sem eles, o módulo serve até para navegadores antigos.
+    const tipos = this.listas.size + this.objetos.size ? [0x01, 0x4e, ...vetor(this.definicoes)] : vetor(this.definicoes);
     const exportar = (n: string, i: number) => [...nome(n), 0x00, ...uleb(i)];
     return new Uint8Array([
       0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
@@ -189,12 +213,14 @@ class Gerador {
 
   tipoGlobal(n: string): Tipo { return this.tipos.final(this.tipos.globais.get(n)!); }
   tipoLocal(f: FuncaoExpr, n: string): Tipo { return this.tipos.final(this.tipos.locais.get(f)!.get(n)!); }
+  /** Onde fica anotado que um `lembrar` do programa principal já aconteceu. */
+  marca(n: string) { return this.marcas.get(n)!; }
   global(n: string) { return this.globais.get(n); }
   funcao(n: string) { return this.indiceFuncao.get(n); }
 
   constante(s: string): number {
     let i = this.constantes.get(s);
-    if (i === undefined) { i = COMBUSTIVEL + 1 + this.globais.size + this.constantes.size; this.constantes.set(s, i); }
+    if (i === undefined) { i = FIXAS + this.globais.size + this.marcas.size + this.constantes.size; this.constantes.set(s, i); }
     return i;
   }
 
@@ -219,12 +245,25 @@ class Gerador {
     return l;
   }
 
+  /** Um objeto é uma estrutura com um lugar fixo para cada campo, então ler um campo não procura pelo nome. */
+  objeto(t: Objeto): number {
+    const chave = nomeDoTipo(t);
+    let i = this.objetos.get(chave);
+    if (i === undefined) {
+      const campos = [...t.campos.values()].map((c) => [...this.valtype(c), 0x01]);
+      i = this.definicoes.push([0x5f, ...vetor(campos)]) - 1;
+      this.objetos.set(chave, i);
+    }
+    return i;
+  }
+
   valtype(t: Tipo): number[] {
     switch (t.k) {
       case 'num': return [T_F64];
       case 'bool': return [T_I32];
       case 'texto': return [T_TEXTO];
       case 'lista': return [T_REF_NULA, ...sleb(this.lista(t).estrutura)];
+      case 'objeto': return [T_REF_NULA, ...sleb(this.objeto(t))];
       default: throw new Error(`tipo sem representação: ${t.k}`);
     }
   }
@@ -286,6 +325,9 @@ class Montador {
       this.emit(OP.br, 0);
     }));
   }
+
+  /** Troca o objeto do topo da pilha pelo valor de um campo dele. */
+  campo(t: Objeto, nome: string) { this.emit(...GC.struct_get, ...uleb(this.g.objeto(t)), ...uleb([...t.campos.keys()].indexOf(nome))); }
 
   // Listas. `l` é uma variável local com a lista.
   tamanho(t: Lista, l: number) { this.get(l); this.emit(...GC.struct_get, ...uleb(this.g.lista(t).estrutura), 0); }
@@ -353,6 +395,16 @@ class Montador {
         });
         m.i32(1);
       }));
+    } else if (t.k === 'objeto') {
+      this.chamarApoio(this.g.apoio(`igual ${nomeDoTipo(t)}`, [t, t], BOOL, (m) => {
+        m.get(0); m.get(1); m.emit(OP.ref_eq);
+        m.se(() => { m.i32(1); m.emit(OP.return); });
+        for (const [c, tipo] of t.campos) {
+          m.get(0); m.campo(t, c); m.get(1); m.campo(t, c); m.igual(tipo); m.emit(OP.i32_eqz);
+          m.se(() => { m.i32(0); m.emit(OP.return); });
+        }
+        m.i32(1);
+      }));
     }
   }
 
@@ -373,6 +425,16 @@ class Montador {
         });
         m.get(s); m.constante(']'); m.chamar('juntar');
       }));
+    } else if (t.k === 'objeto') {
+      if (prof > 6) { this.emit(OP.drop); this.constante('…'); return; }
+      this.chamarApoio(this.g.apoio(`texto ${prof} ${nomeDoTipo(t)}`, [t], TEXTO, (m) => {
+        [...t.campos].forEach(([c, tipo], i) => {
+          m.constante(`${i ? ', ' : '{'}${c}: `);
+          if (i) m.chamar('juntar');
+          m.get(0); m.campo(t, c); m.paraTexto(tipo, true, prof + 1); m.chamar('juntar');
+        });
+        m.constante('}'); m.chamar('juntar');
+      }));
     }
   }
 
@@ -381,15 +443,20 @@ class Montador {
     if (t.k === 'num') { this.num(0); this.emit(OP.f64_ne); }
     else if (t.k === 'texto') { this.chamar('tamanho'); this.i32(0); this.emit(OP.i32_ne); }
     else if (t.k === 'lista') { this.emit(...GC.struct_get, ...uleb(this.g.lista(t).estrutura), 0); this.i32(0); this.emit(OP.i32_ne); }
+    else if (t.k === 'objeto') { this.emit(OP.drop); this.i32(1); }
   }
 }
 
-type Rotulo = 'saida' | 'continuar' | 'outro';
+type Rotulo = 'saida' | 'continuar' | 'escapar' | 'volta' | 'supernova' | 'outro';
+const PALAVRA: Partial<Record<Rotulo, string>> = { saida: 'parar', continuar: 'continuar', escapar: 'escapar', supernova: 'supernova' };
 
 class Funcao extends Montador {
   private locais = new Map<string, { i: number; t: Tipo }>();
   private rotulos: Rotulo[] = [];
   private proximo: Rotulo = 'outro';
+  private marcas = new Map<string, number>();
+  /** Desfaz o que cada ciclo aberto mudou nas variáveis globais do módulo, do mais externo para o mais interno. */
+  private fecharCiclos: (() => void)[] = [];
 
   constructor(g: Gerador, private decl: FuncaoExpr | null, private corpo: Instr[]) {
     super(g, decl?.params.length ?? 0);
@@ -409,7 +476,12 @@ class Funcao extends Montador {
   }
 
   /** Gasta um passo do limite; acabou, para com o erro de laço infinito. */
-  private queimar(linha: number) {
+  private queimar(linha: number, passos = 1) {
+    if (this.g.comCiclos) {
+      this.emit(OP.global_get, COMBUSTIVEL); this.num(passos); this.emit(OP.f64_sub, OP.global_set, COMBUSTIVEL);
+      this.emit(OP.global_get, COMBUSTIVEL, OP.global_get, PISO, OP.f64_lt);
+      return this.se(() => this.falhar(ERRO.sol, linha));
+    }
     this.emit(OP.global_get, COMBUSTIVEL); this.num(1); this.emit(OP.f64_sub, OP.global_set, COMBUSTIVEL);
     this.emit(OP.global_get, COMBUSTIVEL); this.num(0); this.emit(OP.f64_lt);
     this.se(() => this.falhar(ERRO.passos, linha));
@@ -424,7 +496,8 @@ class Funcao extends Montador {
   private rotulado(rotulo: Rotulo, op: number, corpo: () => void) { this.proximo = rotulo; this.bloco(op, corpo); }
   private saltar(rotulo: Rotulo, linha: number) {
     const i = this.rotulos.lastIndexOf(rotulo);
-    if (i < 0) throw new NaoCompilavel(`"${rotulo === 'saida' ? 'parar' : 'continuar'}" fora de um laço`, linha);
+    const laco = rotulo === 'saida' || rotulo === 'continuar';
+    if (i < 0 || (laco && this.rotulos.lastIndexOf('volta') > i)) throw new NaoCompilavel(`"${PALAVRA[rotulo]}" fora de um ${laco ? 'laço' : 'ciclo'}`, linha);
     this.emit(OP.br, ...uleb(this.rotulos.length - 1 - i));
   }
 
@@ -432,6 +505,7 @@ class Funcao extends Montador {
   private instrucoes(corpo: Instr[]) { for (const s of corpo) this.instrucao(s); }
 
   private instrucao(s: Instr) {
+    if (this.g.comCiclos) this.queimar(s.linha);
     switch (s.tipo) {
       case 'expr':
         this.expr(s.expr);
@@ -481,18 +555,63 @@ class Funcao extends Montador {
       case 'paraEm': return this.paraEm(s);
       case 'retornar':
         if (s.valor) this.expr(s.valor);
+        this.fecharCiclos[0]?.();
         this.emit(OP.return);
         return;
+      case 'ciclo': return this.ciclo(s);
+      case 'lembrar': return this.lembrar(s);
+      case 'supernova': case 'escapar': return this.saltar(s.tipo, s.linha);
       case 'parar': return this.saltar('saida', s.linha);
       case 'continuar': return this.saltar('continuar', s.linha);
       default: throw new NaoCompilavel(`"${s.tipo}" ainda não é compilado para WebAssembly`, s.linha);
     }
   }
 
+  private ciclo(s: Extract<Instr, { tipo: 'ciclo' }>) {
+    const inicio = this.novo([T_F64]), piso = this.novo([T_F64]), numero = this.novo([T_F64]), voltas = this.novo([T_F64]);
+    const gasto = () => { this.get(inicio); this.emit(OP.global_get, COMBUSTIVEL, OP.f64_sub); };
+    this.emit(OP.global_get, COMBUSTIVEL); this.set(inicio);
+    this.emit(OP.global_get, PISO); this.set(piso);
+    this.emit(OP.global_get, NUMERO); this.set(numero);
+    this.num(0); this.set(voltas);
+    const fechar = () => {
+      this.get(piso); gasto(); this.emit(OP.f64_sub); this.num(0); this.emit(OP.f64_max, OP.global_set, PISO);
+      this.get(numero); this.emit(OP.global_set, NUMERO);
+    };
+    this.fecharCiclos.push(fechar);
+    this.rotulado('escapar', OP.block, () => this.rotulado('volta', OP.loop, () => {
+      this.get(voltas); this.num(1); this.emit(OP.f64_add); this.tee(voltas); this.emit(OP.global_set, NUMERO);
+      this.get(voltas); this.num(MAX_CICLOS); this.emit(OP.f64_gt);
+      this.se(() => { this.i32(s.linha); this.chamar('muitas_voltas'); this.emit(OP.unreachable); });
+      this.emit(OP.global_get, COMBUSTIVEL, OP.global_get, LIMITE_SOL, OP.f64_sub); this.num(0); this.emit(OP.f64_max, OP.global_set, PISO);
+      this.queimar(s.linha);
+      this.rotulado('supernova', OP.block, () => this.instrucoes(s.corpo));
+      if (s.ate) { this.condicao(s.ate); this.emit(OP.i32_eqz, OP.br_if, 0); } else this.emit(OP.br, 0);
+    }));
+    this.fecharCiclos.pop();
+    fechar();
+  }
+
+  /** Só a primeira vez guarda o valor. A marca vive tanto quanto a variável: no programa inteiro ou em uma chamada da função. */
+  private lembrar(s: Extract<Instr, { tipo: 'lembrar' }>) {
+    let marca = this.marcas.get(s.nome);
+    if (this.decl && marca === undefined) { marca = this.novo([T_I32]); this.marcas.set(s.nome, marca); }
+    if (marca !== undefined) this.get(marca); else this.emit(OP.global_get, ...uleb(this.g.marca(s.nome)));
+    this.emit(OP.i32_eqz);
+    this.se(() => {
+      this.expr(s.valor); this.guardar(s.nome);
+      this.i32(1);
+      if (marca !== undefined) this.set(marca); else this.emit(OP.global_set, ...uleb(this.g.marca(s.nome)));
+    });
+  }
+
   /** Percorre uma cópia da lista, como a máquina virtual: mudar a lista no meio do laço não muda o laço. */
   private paraEm(s: Extract<Instr, { tipo: 'paraEm' }>) {
-    const t = this.tipo(s.iteravel), n = this.novo([T_I32]), i = this.novo([T_I32]), fonte = this.novoDe(t);
-    this.expr(s.iteravel); this.set(fonte);
+    const origem = this.tipo(s.iteravel), t = origem.k === 'objeto' ? listaDe(TEXTO) : origem;
+    const n = this.novo([T_I32]), i = this.novo([T_I32]), fonte = this.novoDe(t);
+    this.expr(s.iteravel);
+    if (origem.k === 'objeto') { this.emit(OP.drop); this.chaves(origem); }
+    this.set(fonte);
     if (t.k === 'lista') { this.duplicar(t, fonte); this.set(fonte); this.tamanho(t, fonte); } else { this.get(fonte); this.chamar('tamanho'); }
     this.set(n);
     this.i32(0); this.set(i);
@@ -509,7 +628,16 @@ class Funcao extends Montador {
   }
 
   private atribuir(s: Extract<Instr, { tipo: 'atribuir' }>) {
-    const alvo = s.alvo;
+    const alvo = s.alvo, campo = campoDe(alvo);
+    if (campo) {
+      const t = this.tipo(campo.dono) as Objeto, o = this.guardado(campo.dono), tc = t.campos.get(campo.nome)!, v = this.novoDe(tc);
+      if (s.op === '=') this.expr(s.valor);
+      else this.operar(s.op[0], tc, () => { this.get(o); this.campo(t, campo.nome); }, s.valor, tc, s.linha);
+      this.set(v);
+      this.get(o); this.get(v);
+      this.emit(...GC.struct_set, ...uleb(this.g.objeto(t)), ...uleb([...t.campos.keys()].indexOf(campo.nome)));
+      return;
+    }
     if (alvo.tipo === 'indice') {
       const t = this.tipo(alvo.alvo) as Lista, l = this.guardado(alvo.alvo), i = this.guardado(alvo.indice), v = this.novoDe(t.item);
       if (s.op === '=') this.expr(s.valor);
@@ -580,16 +708,31 @@ class Funcao extends Montador {
         return;
       }
       case 'binario': return this.binario(e);
+      case 'objeto': e.campos.forEach((c) => this.expr(c.valor)); this.emit(...GC.struct_new, ...uleb(this.g.objeto(this.tipo(e) as Objeto))); return;
       case 'indice': {
         const t = this.tipo(e.alvo);
+        if (t.k === 'objeto') { this.expr(e.alvo); return this.campo(t, campoDe(e)!.nome); }
         if (t.k === 'lista') { const l = this.guardado(e.alvo), i = this.guardado(e.indice); return this.lerPosicao(t, l, i, e.linha); }
         this.expr(e.alvo); this.expr(e.indice); this.i32(e.linha); this.chamar('letra');
         return;
       }
-      case 'membro': return this.quantidade(e.alvo);
+      case 'membro': {
+        const t = this.tipo(e.alvo);
+        if (t.k !== 'objeto') return this.quantidade(e.alvo);
+        this.expr(e.alvo);
+        return this.campo(t, e.nome);
+      }
       case 'chamada': return e.alvo.tipo === 'membro' ? this.metodo(e, e.alvo) : this.chamada(e);
       default: throw new NaoCompilavel(`"${e.tipo}" ainda não é compilado para WebAssembly`, e.linha);
     }
+  }
+
+  /** Deixa na pilha uma lista com os nomes dos campos. */
+  private chaves(t: Objeto) {
+    const l = this.g.lista(listaDe(TEXTO)), nomes = [...t.campos.keys()];
+    this.i32(nomes.length);
+    nomes.forEach((n) => this.constante(n));
+    this.emit(...GC.array_new_fixed, ...uleb(l.vetor), ...uleb(nomes.length), ...GC.struct_new, ...uleb(l.estrutura));
   }
 
   /** Calcula todas as partes antes de transformar qualquer uma em texto, como a máquina virtual. */
@@ -608,6 +751,7 @@ class Funcao extends Montador {
   private quantidade(e: Expr) {
     const t = this.tipo(e);
     this.expr(e);
+    if (t.k === 'objeto') { this.emit(OP.drop); return this.num(t.campos.size); }
     if (t.k === 'lista') this.emit(...GC.struct_get, ...uleb(this.g.lista(t).estrutura), 0); else this.chamar('tamanho');
     this.emit(OP.f64_de_i32);
   }
@@ -704,6 +848,17 @@ class Funcao extends Montador {
         this.get(v); this.emit(OP.f64_sqrt);
         return;
       }
+      case 'chaves': this.expr(args[0]); this.emit(OP.drop); return this.chaves(this.tipo(args[0]) as Objeto);
+      case 'valores': {
+        const t = this.tipo(args[0]) as Objeto, o = this.guardado(args[0]), l = this.g.lista(this.tipo(e) as Lista);
+        this.i32(t.campos.size);
+        for (const c of t.campos.keys()) { this.get(o); this.campo(t, c); }
+        this.emit(...GC.array_new_fixed, ...uleb(l.vetor), ...uleb(t.campos.size), ...GC.struct_new, ...uleb(l.estrutura));
+        return;
+      }
+      case 'tem_campo': this.expr(args[0]); this.emit(OP.drop); return this.i32((this.tipo(args[0]) as Objeto).campos.has(chaveFixa(args[1])!) ? 1 : 0);
+      case 'aleatorio': args.forEach((a) => this.expr(a)); return this.chamar('sortear');
+      case 'ciclo_atual': this.emit(OP.global_get, NUMERO); return;
       case 'potencia': args.forEach((a) => this.expr(a)); return this.chamar('potencia');
       case 'arredondar': case 'formatar_numero':
         this.expr(args[0]);
@@ -714,7 +869,7 @@ class Funcao extends Montador {
       case 'intervalo': return this.intervalo(args, e);
       case 'tamanho': return this.quantidade(args[0]);
       case 'texto': case 'inspecionar': this.expr(args[0]); return this.paraTexto(this.tipo(args[0]), n === 'inspecionar');
-      case 'tipo': this.expr(args[0]); this.emit(OP.drop); return this.constante(this.tipo(args[0]).k === 'lista' ? 'lista' : nomeDoTipo(this.tipo(args[0])));
+      case 'tipo': this.expr(args[0]); this.emit(OP.drop); { const { k } = this.tipo(args[0]); return this.constante(k === 'lista' || k === 'objeto' ? k : nomeDoTipo(this.tipo(args[0]))); }
       case 'numero': {
         const t = this.tipo(args[0]);
         if (t.k !== 'num' && t.k !== 'texto') throw new NaoCompilavel(`numero() com ${nomeDoTipo(t)}`, e.linha);
@@ -800,13 +955,14 @@ class Funcao extends Montador {
   }
 
   /** Chama `f` com os valores já guardados em `locais`. Uma função curta é copiada para cá, sem chamada nenhuma. */
-  private aplicar(f: Expr, valores: { i: number; t: Tipo }[]): Tipo {
+  private aplicar(f: Expr, valores: { i: number; t: Tipo }[], passos = 1): Tipo {
     if (f.tipo === 'nome') {
       valores.forEach((v) => this.get(v.i));
       this.emit(OP.call, ...uleb(this.g.funcao(f.nome)!));
       return this.g.tipos.final(this.g.tipos.funcao(f.nome).ret);
     }
     const curta = f as FuncaoExpr, corpo = corpoCurto(curta)!, fora = this.locais;
+    if (this.g.comCiclos) this.queimar(curta.linha, passos);
     this.locais = new Map([...fora, ...curta.params.map((p, i) => [p, valores[i]] as const)]);
     this.expr(corpo);
     this.locais = fora;
@@ -949,6 +1105,7 @@ class Funcao extends Montador {
 
   /** Ordenação por intercalação, estável, com a função de comparação do programa. */
   private ordenarCom(f: Expr, t: Lista, l: number, k: number) {
+    if (this.g.comCiclos && f.tipo === 'nome') throw new NaoCompilavel('ordenar() com uma função com nome, em um programa com ciclos', f.linha);
     const v = uleb(this.g.lista(t).vetor), a = this.novoDe(t), b = this.novoDe(t), troca = this.novoDe(t);
     const [largura, ini, meio, fim, i, j, d] = Array.from({ length: 7 }, () => this.novo([T_I32]));
     const x = this.novoDe(t.item), y = this.novoDe(t.item);
@@ -980,7 +1137,7 @@ class Funcao extends Montador {
             this.bloco(OP.if, () => {
               pegar(i); this.emit(OP.else);
               this.ler(t, a, i); this.set(x); this.ler(t, a, j); this.set(y);
-              this.aplicar(f, [{ i: x, t: t.item }, { i: y, t: t.item }]); this.num(0); this.emit(OP.f64_gt);
+              this.aplicar(f, [{ i: x, t: t.item }, { i: y, t: t.item }], 3); this.num(0); this.emit(OP.f64_gt);
               this.bloco(OP.if, () => { pegar(j); this.emit(OP.else); pegar(i); });
             });
           });
@@ -998,6 +1155,15 @@ class Funcao extends Montador {
   }
 }
 
+/** O campo de um objeto em `o.nome` ou `o["nome"]`. */
+function campoDe(e: Expr): { dono: Expr; nome: string } | null {
+  if (e.tipo === 'membro') return { dono: e.alvo, nome: e.nome };
+  const nome = e.tipo === 'indice' ? chaveFixa(e.indice) : null;
+  return e.tipo === 'indice' && nome !== null ? { dono: e.alvo, nome } : null;
+}
+
+export interface OpcoesWasm { maxPassos?: number; passosPorCiclo?: number; semente?: number }
+
 export interface ResultadoWasm {
   saida: string[];
   erro: string | null;
@@ -1006,7 +1172,8 @@ export interface ResultadoWasm {
 }
 
 /** Instancia o módulo e roda a função principal, com as mesmas regras de saída da VM. */
-export async function rodarWasm(bytes: Uint8Array, maxPassos = 5_000_000): Promise<ResultadoWasm> {
+export async function rodarWasm(bytes: Uint8Array, { maxPassos = 5_000_000, passosPorCiclo = 220_000, semente = 22 }: OpcoesWasm = {}): Promise<ResultadoWasm> {
+  const sorteio = sorteador(semente);
   const saida: string[] = [];
   let memoria: WebAssembly.Memory | null = null, pedacos: string[] = [], chaves: (number | string)[] = [], ordem: number[] = [];
   const falhar = (msg: string, linha: number): never => { throw new ErroEspiral('execucao', msg, linha); };
@@ -1031,7 +1198,12 @@ export async function rodarWasm(bytes: Uint8Array, maxPassos = 5_000_000): Promi
 
   const env: Record<Importada, (...a: never[]) => unknown> = {
     mostrar: (t: string) => { saida.push(t); },
-    erro: (c: number, linha: number) => falhar(ERROS[c](maxPassos), linha),
+    sortear: (a: number, b: number) => a + Math.floor(sorteio() * (b - a + 1)),
+    muitas_voltas: (linha: number) => falhar(`o ciclo passou de ${MAX_CICLOS} voltas; ele precisa de um "ate" ou de um "escapar"`, linha),
+    erro: (c: number, linha: number) => {
+      if (c === ERRO.sol) throw new SolExplodiria();
+      falhar(ERROS[c](maxPassos), linha);
+    },
     erro_posicao: erroPosicao,
     potencia: (a: number, b: number) => a ** b,
     arredondar: (v: number, casas: number, linha: number) => { const f = 10 ** conferirCasas(casas, -20, linha); return Math.round(v * f) / f; },
@@ -1087,7 +1259,7 @@ export async function rodarWasm(bytes: Uint8Array, maxPassos = 5_000_000): Promi
     },
     ordem: (i: number) => ordem[i],
   };
-  const { instance } = await WebAssembly.instantiate(bytes as BufferSource, { env: { ...env, passos: new WebAssembly.Global({ value: 'f64', mutable: false }, maxPassos) } as WebAssembly.ModuleImports });
+  const { instance } = await WebAssembly.instantiate(bytes as BufferSource, { env: { ...env, passos: new WebAssembly.Global({ value: 'f64', mutable: false }, maxPassos), sol: new WebAssembly.Global({ value: 'f64', mutable: false }, passosPorCiclo) } as WebAssembly.ModuleImports });
   memoria = instance.exports.memoria as WebAssembly.Memory;
   const parou = (falha: ErroEspiral): ResultadoWasm => ({ saida, erro: falha.message, falha });
   try {

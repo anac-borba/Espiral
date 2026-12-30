@@ -10,3 +10,4 @@ Registro das principais escolhas da linguagem, no formato de ADR (Architecture D
 6. [Erros capturados com `tentar` e `capturar`](0006-tentar.md)
 7. [Arquivos importados e perguntas](0007-importar-e-perguntar.md)
 8. [Textos e listas no WebAssembly](0008-textos-e-listas-no-webassembly.md)
+9. [Objetos e ciclos no WebAssembly](0009-objetos-e-ciclos-no-webassembly.md)

@@ -61,19 +61,20 @@ export async function executarPerguntando(
   }
 }
 
-export { compilarWasm, rodarWasm, type Compilacao, type ResultadoWasm } from './wasm.ts';
-import { compilarWasm as _compilarWasm, rodarWasm as _rodarWasm } from './wasm.ts';
+export { compilarWasm, rodarWasm, type Compilacao, type OpcoesWasm, type ResultadoWasm } from './wasm.ts';
+import { compilarWasm as _compilarWasm, rodarWasm as _rodarWasm, SolExplodiria, type OpcoesWasm } from './wasm.ts';
 
 /**
  * Compila o programa para WebAssembly e roda. Se o programa usa algo que o
  * WebAssembly ainda não cobre, devolve `compilado: false` e o motivo.
  */
-export async function executarWasm(fonte: string, opcoes: { maxPassos?: number } = {}) {
+export async function executarWasm(fonte: string, opcoes: OpcoesWasm = {}) {
   const c = _compilarWasm(Parser.analisar(fonte));
   if (!c.ok) return { compilado: false as const, motivo: c.motivo, linha: c.linha };
   let r;
-  try { r = await _rodarWasm(c.bytes, opcoes.maxPassos); } catch (e) {
-    if (e instanceof WebAssembly.CompileError) return { compilado: false as const, motivo: 'listas no WebAssembly precisam de um navegador mais novo', linha: 0 };
+  try { r = await _rodarWasm(c.bytes, opcoes); } catch (e) {
+    if (e instanceof SolExplodiria) return { compilado: false as const, motivo: 'o programa passou do limite de passos, e com ciclos quem conta cada um é a máquina virtual', linha: 0 };
+    if (e instanceof WebAssembly.CompileError) return { compilado: false as const, motivo: 'listas e objetos no WebAssembly precisam de um navegador mais novo', linha: 0 };
     throw e;
   }
   return { compilado: true as const, bytes: c.bytes.length, ...r };

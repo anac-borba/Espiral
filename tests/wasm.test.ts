@@ -93,13 +93,55 @@ test('textos e listas: mesma mensagem de erro, na mesma linha', async () => {
   for (const fonte of COM_ERRO) assert.ok((await igualAVm(fonte)).erro, fonte);
 });
 
+const OBJETOS_E_CICLOS = [
+'o = {nome: "Lua", raio: 2.5, viva: falso, luas: [1, 2]}\nmostrar(o, o.nome, o["raio"], o.viva, o.luas[1], tamanho(o), tipo(o), chaves(o), tem_campo(o, "raio"), tem_campo(o, "massa"))\no.raio += 1\no["nome"] = "Fobos"\no.nome += "!"\no.luas.adicionar(7)\nmostrar("{o}", o == {nome: "Fobos!", raio: 3.5, viva: falso, luas: [1, 2, 7]}, o != o, nao o)\npara c em o\n  mostrar(c)\nfim',
+'func criar(x, y)\n  retornar {x: x, y: y}\nfim\nfunc mover(p, d)\n  p.x += d.x\n  p.y += d.y\nfim\na = criar(1, 2)\nb = a\nmover(a, {x: 10, y: 20})\nmostrar(a, b, a == b, valores(a), soma(valores(b)))',
+'ps = [{n: "Zé", i: 30}, {n: "ana", i: 25}, {n: "Bia", i: 41}]\nmostrar(ps.ordenar(func(a, b) => a.i - b.i), ps.mapear(func(p) => p.n), ps.filtrar(func(p) => p.i > 26).tamanho(), ps.reduzir(func(s, p) => s + p.i, 0))\nps[0].i = 1\nps.adicionar({n: "ana", i: 25})\nmostrar(ps[0], ps[-1].n, ps.unicos(), ps.contem({n: "Bia", i: 41}), ps.posicao({n: "x", i: 0}), ps.ordenar(), ps)',
+'g = {a: {b: {c: [1, {d: 2}.d]}}}\ng.a.b.c[0] = 5\nh = g.a\nh.b.c.adicionar(9)\nmostrar(g, g.a.b == h.b, {tamanho: 3}.tamanho, {a: 1} e {a: 2}, {a: {b: {c: {d: {e: {f: {g: {h: 1}}}}}}}})',
+'x = 0\nciclo ate x > 3\n  y = x * 2\n  x += 1\n  mostrar(ciclo_atual(), x, y)\nfim\nmostrar(ciclo_atual())',
+'ciclo ate total >= 10\n  lembrar total = 0\n  lembrar visitas = ["a"]\n  total += ciclo_atual()\n  visitas.adicionar("v{total}")\n  se total == 3\n    supernova\n  fim\n  mostrar(total)\nfim\nmostrar(total, visitas)',
+'ciclo\n  lembrar n = 0\n  n += 1\n  para i de 1 ate 5\n    se i == 3\n      supernova\n    fim\n    se n == 4\n      escapar\n    fim\n    mostrar(n, i)\n  fim\nfim\nmostrar("fim {n}")',
+'func contar(ate_onde)\n  ciclo\n    lembrar c = 0\n    c += 1\n    se c > ate_onde\n      retornar c * ciclo_atual()\n    fim\n  fim\n  retornar 0\nfim\nciclo ate ciclo_atual() == 3\n  mostrar(contar(2), ciclo_atual(), contar(4))\nfim\nmostrar(ciclo_atual())',
+'a = 0\nciclo ate a == 3\n  a += 1\n  b = 0\n  ciclo ate b == 2\n    b += 1\n    mostrar(a, b, ciclo_atual())\n  fim\n  mostrar(ciclo_atual())\nfim',
+'para i de 1 ate 3\n  ciclo ate ciclo_atual() == 2\n    lembrar s = i * 100\n    s += 1\n    mostrar(i, s)\n  fim\nfim\nfunc f()\n  lembrar k = 5\n  lembrar k = 6\n  k += 1\n  retornar k\nfim\nmostrar(f(), f())',
+'para i de 1 ate 20\n  mostrar(aleatorio(1, 6), aleatorio(0, 1) == 1 ou aleatorio(5, 9) > 6)\nfim',
+'foguete = {posicao: 0, combustivel: 5}\nciclo ate foguete.combustivel <= 0\n  foguete.posicao += aleatorio(1, 3)\n  foguete.combustivel -= 1\n  mostrar("{ciclo_atual()}: {foguete}")\nfim',
+];
+test('objetos, ciclos e sorteios: mesma saída da VM', async () => {
+  for (const fonte of OBJETOS_E_CICLOS) assert.equal((await igualAVm(fonte)).erro, null, fonte);
+  assert.match((await igualAVm('ciclo\n  x = 1\nfim')).erro!.message, /10000 voltas/);
+  assert.ok((await igualAVm('o = {l: [1]}\nciclo\n  mostrar(o.l[ciclo_atual() - 1])\nfim')).erro);
+});
+
+test('o sol explode na máquina virtual, que conta passo a passo', async () => {
+  const longo = 'ciclo ate ciclo_atual() == 2\n  x = 0\n  para i de 1 ate 300000\n    x += i\n  fim\n  mostrar(x)\nfim';
+  const w = await executarWasm(longo);
+  assert.ok(!w.compilado && w.motivo.includes('limite de passos'));
+  const folgado = await executarWasm(longo, { passosPorCiclo: 1e9, maxPassos: 1e9 });
+  assert.ok(folgado.compilado && folgado.saida.length === 2);
+  for (let voltas = 100; voltas <= 130; voltas += 3) {
+    const fonte = `ciclo ate ciclo_atual() == 3\n  x = 0\n  para i de 1 ate ${voltas}\n    x += i\n  fim\n  mostrar(x)\nfim`;
+    const vm = executar(fonte, { gravar: false, passosPorCiclo: 240 }), r = await executarWasm(fonte, { passosPorCiclo: 240 });
+    if (r.compilado) assert.deepEqual(r.saida, vm.saida, fonte);
+  }
+});
+
+test('a mesma semente dá os mesmos sorteios nos dois', async () => {
+  const fonte = 'l = []\npara i de 1 ate 30\n  l.adicionar(aleatorio(1, 1000))\nfim\nmostrar(l)';
+  for (const semente of [1, 7, 99]) {
+    const w = await executarWasm(fonte, { semente });
+    assert.ok(w.compilado);
+    assert.deepEqual(w.saida, executar(fonte, { semente, gravar: false }).saida);
+  }
+});
+
 test('programas sorteados dão o mesmo resultado na VM e no WebAssembly', async () => {
-  for (let i = 0; i < 300; i++) { const fonte = programaSorteado(i); await igualAVm(fonte, `semente ${i}\n${fonte}`); }
+  for (let i = 0; i < 600; i++) { const fonte = programaSorteado(i); await igualAVm(fonte, `semente ${i}\n${fonte}`); }
 });
 
 test('o que o WebAssembly não cobre fica na VM, com o motivo', async () => {
-  const casos = ['se falso\n  x = 1\nfim\nmostrar(x)', 'func f()\n  retornar g\nfim\nmostrar(f())\ng = 1', 'mostrar(f())\nfunc f()\n  retornar 1\nfim', 'l = [1, "a"]\nmostrar(l)', 'x = 1\nx = "a"\nmostrar(x)', 'o = {a: 1}\nmostrar(o.a)', 'para x em [1]\nfim\nmostrar(x)', 'l = [[1]]\nl.adicionar(l)', 'x = nulo\nmostrar(x)', 'mostrar([1].encontrar(func(x) => x > 3))','func f(x)\n  mostrar(x)\nfim\nmostrar(f(1))', 'func f()\n  f = 2\n  retornar f\nfim\nmostrar(f())',
-    'lembrar n = 0\nciclo ate n == 2\n  n += 1\nfim'];
+  const casos = ['se falso\n  x = 1\nfim\nmostrar(x)', 'func f()\n  retornar g\nfim\nmostrar(f())\ng = 1', 'mostrar(f())\nfunc f()\n  retornar 1\nfim', 'l = [1, "a"]\nmostrar(l)', 'x = 1\nx = "a"\nmostrar(x)', 'o = {a: 1}\nmostrar(o.b)', 'o = {a: 1}\no.b = 2', 'o = {}\nmostrar(o)', 'l = [{a: 1}, {b: 1}]', 'c = "a"\no = {a: 1}\nmostrar(o[c])', 'o = {f: 1}\nmostrar(o.f())', 'ciclo ate x == 2\n  x = 2\nfim', 'func ver()\n  retornar x\nfim\nciclo ate verdadeiro\n  x = 1\n  mostrar(ver())\nfim', 'ciclo ate verdadeiro\n  ciclo ate verdadeiro\n    lembrar x = 1\n  fim\nfim', 'ciclo ate verdadeiro\n  x = 1\n  lembrar x = 2\nfim', 'x = 1\nfunc f()\n  lembrar x = 2\nfim\nf()', 'func f()\n  supernova\nfim\nciclo ate verdadeiro\n  f()\nfim', 'mostrar([1, 2].ordenar(func(a, b) => aleatorio(0, 1)))', 'o = {a: 1}\no.a = o', 'para x em [1]\nfim\nmostrar(x)', 'l = [[1]]\nl.adicionar(l)', 'x = nulo\nmostrar(x)', 'mostrar([1].encontrar(func(x) => x > 3))','func f(x)\n  mostrar(x)\nfim\nmostrar(f(1))', 'func f()\n  f = 2\n  retornar f\nfim\nmostrar(f())',
+    ];
   for (const fonte of casos) {
     const w = await executarWasm(fonte);
     assert.equal(w.compilado, false, fonte);

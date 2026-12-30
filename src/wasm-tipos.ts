@@ -4,6 +4,7 @@ import type { Expr, Instr, Programa } from './ast.ts';
 export type Tipo =
   | { k: 'num' | 'bool' | 'texto' | 'nada' }
   | { k: 'lista'; item: Tipo }
+  | { k: 'objeto'; campos: Map<string, Tipo> }
   | { k: 'var'; achado: Tipo | null };
 
 export type FuncaoExpr = Extract<Expr, { tipo: 'funcao' }>;
@@ -14,7 +15,9 @@ export class NaoCompilavel extends Error {
 }
 
 export const NUM: Tipo = { k: 'num' }, BOOL: Tipo = { k: 'bool' }, TEXTO: Tipo = { k: 'texto' }, NADA: Tipo = { k: 'nada' };
-const listaDe = (item: Tipo): Tipo => ({ k: 'lista', item });
+export const listaDe = (item: Tipo): Lista => ({ k: 'lista', item });
+export type Lista = Extract<Tipo, { k: 'lista' }>;
+export type Objeto = Extract<Tipo, { k: 'objeto' }>;
 const nova = (): Tipo => ({ k: 'var', achado: null });
 
 /** O tipo já descoberto por trás de uma variável de tipo. */
@@ -24,6 +27,7 @@ export function real(t: Tipo): Tipo {
 }
 export function nomeDoTipo(t: Tipo): string {
   t = real(t);
+  if (t.k === 'objeto') return `objeto {${[...t.campos].map(([c, x]) => `${JSON.stringify(c)}: ${nomeDoTipo(x)}`).join(', ')}}`;
   return t.k === 'lista' ? `lista de ${nomeDoTipo(t.item)}` : { num: 'número', bool: 'lógico', texto: 'texto', nada: 'nada', var: 'desconhecido' }[t.k];
 }
 
@@ -31,9 +35,9 @@ export function nomeDoTipo(t: Tipo): string {
 export function nomesAtribuidos(corpo: Instr[], dest: Set<string>) {
   for (const s of corpo) {
     if (s.tipo === 'atribuir' && s.alvo.tipo === 'nome') dest.add(s.alvo.nome);
-    if (s.tipo === 'paraIntervalo' || s.tipo === 'paraEm') dest.add(s.nome);
+    if (s.tipo === 'paraIntervalo' || s.tipo === 'paraEm' || s.tipo === 'lembrar') dest.add(s.nome);
     if (s.tipo === 'se') { s.ramos.forEach((r) => nomesAtribuidos(r.corpo, dest)); if (s.senao) nomesAtribuidos(s.senao, dest); }
-    if (s.tipo === 'enquanto' || s.tipo === 'paraIntervalo' || s.tipo === 'paraEm') nomesAtribuidos(s.corpo, dest);
+    if (s.tipo === 'enquanto' || s.tipo === 'paraIntervalo' || s.tipo === 'paraEm' || s.tipo === 'ciclo') nomesAtribuidos(s.corpo, dest);
   }
 }
 
@@ -41,7 +45,7 @@ function algumRetornoComValor(corpo: Instr[]): boolean {
   return corpo.some((s) =>
     s.tipo === 'retornar' ? s.valor !== null
       : s.tipo === 'se' ? s.ramos.some((r) => algumRetornoComValor(r.corpo)) || (!!s.senao && algumRetornoComValor(s.senao))
-        : (s.tipo === 'enquanto' || s.tipo === 'paraIntervalo' || s.tipo === 'paraEm') && algumRetornoComValor(s.corpo));
+        : (s.tipo === 'enquanto' || s.tipo === 'paraIntervalo' || s.tipo === 'paraEm' || s.tipo === 'ciclo') && algumRetornoComValor(s.corpo));
 }
 
 /** O corpo de uma função curta, `func(x) => valor`, que dá para copiar no lugar da chamada. */
@@ -49,6 +53,9 @@ export function corpoCurto(f: FuncaoExpr): Expr | null {
   const [s] = f.corpo;
   return f.corpo.length === 1 && s.tipo === 'retornar' ? s.valor : null;
 }
+
+/** A chave de `o["nome"]`, quando dá para saber qual é sem rodar o programa. */
+export const chaveFixa = (e: Expr): string | null => (e.tipo === 'texto' && e.partes.every((p) => typeof p === 'string') ? e.partes.join('') : null);
 
 export const METODOS_TEXTO: Record<string, { ret: Tipo; args: [number, number] }> = {
   maiusculas: { ret: TEXTO, args: [0, 0] }, minusculas: { ret: TEXTO, args: [0, 0] }, aparar: { ret: TEXTO, args: [0, 0] },
@@ -58,8 +65,8 @@ export const METODOS_TEXTO: Record<string, { ret: Tipo; args: [number, number] }
 };
 const SO_DE_LISTA = new Set(['adicionar', 'remover', 'juntar', 'inverter', 'ordenar', 'mapear', 'filtrar', 'reduzir', 'primeiro', 'ultimo', 'unicos', 'algum', 'todos', 'contar']);
 
-/** Uma regra que só se decide quando o tipo de um operando aparece. `forcar` escolhe quando nada mais ajuda. */
-interface Pendencia { tentar: () => boolean; forcar: () => void }
+/** Uma regra que só se decide quando o tipo de um operando aparece. `forcar` escolhe quando nada mais ajuda, e as marcadas como `ultima` esperam as outras. */
+interface Pendencia { tentar: () => boolean; forcar: () => void; ultima: boolean }
 
 /**
  * Descobre o tipo de cada variável, parâmetro e expressão sem anotações no código.
@@ -104,6 +111,7 @@ export class Inferencia {
   final(t: Tipo): Tipo {
     t = real(t);
     if (t.k === 'var') return NUM;
+    if (t.k === 'objeto') return { k: 'objeto', campos: new Map([...t.campos].map(([c, x]) => [c, this.final(x)])) };
     return t.k === 'lista' ? listaDe(this.final(t.item)) : t;
   }
 
@@ -111,20 +119,28 @@ export class Inferencia {
     while (this.pendencias.length) {
       const antes = this.pendencias.length;
       this.pendencias = this.pendencias.filter((p) => !p.tentar());
-      if (this.pendencias.length === antes) this.pendencias.shift()!.forcar();
+      if (this.pendencias.length === antes) this.pendencias.splice(Math.max(0, this.pendencias.findIndex((p) => !p.ultima)), 1)[0].forcar();
     }
   }
-  private adiar(tentar: () => boolean, forcar: () => void) { if (!tentar()) this.pendencias.push({ tentar, forcar }); }
+  private adiar(tentar: () => boolean, forcar: () => void, ultima = false) { if (!tentar()) this.pendencias.push({ tentar, forcar, ultima }); }
 
   private unir(a: Tipo, b: Tipo, linha: number): void {
     a = real(a); b = real(b);
     if (a === b) return;
-    if (a.k === 'var') { if (this.contem(b, a)) throw new NaoCompilavel('uma lista que contém a si mesma', linha); a.achado = b; return; }
+    if (a.k === 'var') { if (this.contem(b, a)) throw new NaoCompilavel('um valor que contém a si mesmo', linha); a.achado = b; return; }
     if (b.k === 'var') return this.unir(b, a, linha);
     if (a.k === 'lista' && b.k === 'lista') return this.unir(a.item, b.item, linha);
+    if (a.k === 'objeto' && b.k === 'objeto') {
+      if ([...a.campos.keys()].join('\0') !== [...b.campos.keys()].join('\0')) throw new NaoCompilavel('objetos com campos diferentes no mesmo lugar', linha);
+      for (const [c, t] of a.campos) this.unir(t, b.campos.get(c)!, linha);
+      return;
+    }
     if (a.k !== b.k) throw new NaoCompilavel(`tipos misturados: ${nomeDoTipo(a)} e ${nomeDoTipo(b)}`, linha);
   }
-  private contem(t: Tipo, v: Tipo): boolean { t = real(t); return t === v || (t.k === 'lista' && this.contem(t.item, v)); }
+  private contem(t: Tipo, v: Tipo): boolean {
+    t = real(t);
+    return t === v || (t.k === 'lista' ? this.contem(t.item, v) : t.k === 'objeto' && [...t.campos.values()].some((x) => this.contem(x, v)));
+  }
 
   private procurar(n: string, linha: number): Tipo {
     for (let i = this.escopos.length - 1; i >= 0; i--) { const t = this.escopos[i].get(n); if (t) return t; }
@@ -138,9 +154,8 @@ export class Inferencia {
     switch (s.tipo) {
       case 'expr': this.expr(s.expr); return;
       case 'atribuir': {
-        if (s.alvo.tipo === 'membro') throw new NaoCompilavel('atribuição a campo de objeto', s.linha);
         const alvo = this.valor(s.alvo), v = this.valor(s.valor);
-        if (s.alvo.tipo === 'indice') this.unir(this.tipos.get(s.alvo.alvo)!, listaDe(nova()), s.linha);
+        if (s.alvo.tipo === 'indice' && chaveFixa(s.alvo.indice) === null) this.unir(this.tipos.get(s.alvo.alvo)!, listaDe(nova()), s.linha);
         this.unir(alvo, s.op === '=' ? v : this.operacao(s.op[0], alvo, v, s.linha), s.linha);
         return;
       }
@@ -155,7 +170,7 @@ export class Inferencia {
         this.bloco(s.corpo);
         return;
       case 'paraEm':
-        this.elemento(this.valor(s.iteravel), this.procurar(s.nome, s.linha), s.linha);
+        this.elemento(this.valor(s.iteravel), this.procurar(s.nome, s.linha), s.linha, true);
         this.bloco(s.corpo);
         return;
       case 'retornar':
@@ -163,7 +178,9 @@ export class Inferencia {
         if (s.valor) this.unir(this.retornos.get(this.atual)!, this.valor(s.valor), s.linha);
         else if (this.retornos.get(this.atual) !== NADA) throw new NaoCompilavel('"retornar" às vezes sem valor', s.linha);
         return;
-      case 'parar': case 'continuar': return;
+      case 'ciclo': this.bloco(s.corpo); if (s.ate) this.condicao(s.ate); return;
+      case 'lembrar': this.unir(this.procurar(s.nome, s.linha), this.valor(s.valor), s.linha); return;
+      case 'parar': case 'continuar': case 'supernova': case 'escapar': return;
       case 'funcDecl': throw new NaoCompilavel('função declarada dentro de outra', s.linha);
       default: throw new NaoCompilavel(`"${s.tipo}" ainda não é compilado para WebAssembly`, s.linha);
     }
@@ -174,12 +191,33 @@ export class Inferencia {
     else this.valor(e);
   }
 
-  /** `item` é o que sai de `t` ao percorrer ou indexar: o item de uma lista ou uma letra de um texto. */
-  private elemento(t: Tipo, item: Tipo, linha: number) {
+  /** O tipo de um campo. O nome dele já está no código, então um campo que não existe é percebido aqui. */
+  private campo(t: Tipo, nome: string, linha: number): Tipo {
+    const r = nova();
+    this.adiar(() => {
+      const o = real(t);
+      if (o.k === 'var') return false;
+      if (o.k === 'objeto') {
+        const c = o.campos.get(nome);
+        if (!c) throw new NaoCompilavel(`o campo "${nome}", que o objeto não tem desde o começo`, linha);
+        this.unir(r, c, linha);
+      } else if (nome === 'tamanho' && (o.k === 'lista' || o.k === 'texto')) this.unir(r, NUM, linha);
+      else throw new NaoCompilavel(`o campo "${nome}" de ${nomeDoTipo(o)}`, linha);
+      return true;
+    }, () => {
+      if (nome !== 'tamanho') throw new NaoCompilavel(`não descobri o tipo de quem tem o campo "${nome}"`, linha);
+      this.unir(t, listaDe(nova()), linha);
+      this.unir(r, NUM, linha);
+    }, true);
+    return r;
+  }
+
+  /** `item` é o que sai de `t` ao percorrer ou indexar: o item de uma lista, uma letra de um texto ou, só ao percorrer, a chave de um objeto. */
+  private elemento(t: Tipo, item: Tipo, linha: number, percorrer = false) {
     this.adiar(() => {
       const r = real(t);
       if (r.k === 'var') return false;
-      if (r.k === 'texto') this.unir(item, TEXTO, linha);
+      if (r.k === 'texto' || (percorrer && r.k === 'objeto')) this.unir(item, TEXTO, linha);
       else this.unir(r, listaDe(item), linha);
       return true;
     }, () => this.unir(t, listaDe(item), linha));
@@ -243,7 +281,7 @@ export class Inferencia {
         if (e.op === '==' || e.op === '!=') {
           this.adiar(() => {
             const x = real(a), y = real(b);
-            if (x.k === 'lista' && y.k === 'lista') this.unir(x, y, e.linha);
+            if (x.k === y.k && (x.k === 'lista' || x.k === 'objeto')) this.unir(x, y, e.linha);
             return x.k !== 'var' && y.k !== 'var';
           }, () => this.unir(a, b, e.linha));
           return BOOL;
@@ -251,16 +289,35 @@ export class Inferencia {
         if (['<', '>', '<=', '>='].includes(e.op)) { this.unir(a, b, e.linha); return BOOL; }
         return this.operacao(e.op, a, b, e.linha);
       }
+      case 'objeto': {
+        const campos = new Map<string, Tipo>();
+        for (const { chave, valor } of e.campos) {
+          if (campos.has(chave)) throw new NaoCompilavel(`o campo "${chave}" repetido`, e.linha);
+          campos.set(chave, this.valor(valor));
+        }
+        if (!campos.size) throw new NaoCompilavel('um objeto que começa sem campos', e.linha);
+        return { k: 'objeto', campos };
+      }
       case 'indice': {
+        const chave = chaveFixa(e.indice);
+        if (chave !== null) {
+          const dono = this.valor(e.alvo);
+          this.valor(e.indice);
+          this.adiar(() => {
+            const k = real(dono).k;
+            if (k === 'var') return false;
+            if (k !== 'objeto') throw new NaoCompilavel(`um texto como posição de ${nomeDoTipo(dono)}`, e.linha);
+            return true;
+          }, () => {}, true);
+          return this.campo(dono, chave, e.linha);
+        }
         const t = this.valor(e.alvo), item = nova();
         this.unir(this.valor(e.indice), NUM, e.linha);
         this.elemento(t, item, e.linha);
         return item;
       }
       case 'membro':
-        if (e.nome !== 'tamanho') throw new NaoCompilavel(`o campo "${e.nome}" de um objeto`, e.linha);
-        this.elemento(this.valor(e.alvo), nova(), e.linha);
-        return NUM;
+        return this.campo(this.valor(e.alvo), e.nome, e.linha);
       case 'chamada': return e.alvo.tipo === 'membro' ? this.metodo(e, e.alvo) : this.chamada(e);
       default: throw new NaoCompilavel(`"${e.tipo}" ainda não é compilado para WebAssembly`, e.linha);
     }
@@ -284,7 +341,8 @@ export class Inferencia {
     switch (n) {
       case 'mostrar': return NADA;
       case 'absoluto': case 'piso': case 'teto': case 'raiz': return numeros(1);
-      case 'potencia': return numeros(2);
+      case 'potencia': case 'aleatorio': return numeros(2);
+      case 'ciclo_atual': return numeros(0);
       case 'arredondar': return numeros(1, 2);
       case 'formatar_numero': numeros(1, 2); return TEXTO;
       case 'intervalo': numeros(1, 2); return listaDe(NUM);
@@ -297,11 +355,33 @@ export class Inferencia {
           return true;
         }, () => this.unir(args[0], listaDe(NUM), e.linha));
         return NUM;
-      case 'tamanho': this.aridade(n, e.args, 1, 1, e.linha); this.elemento(args[0], nova(), e.linha); return NUM;
+      case 'tamanho': this.aridade(n, e.args, 1, 1, e.linha); this.elemento(args[0], nova(), e.linha, true); return NUM;
+      case 'chaves': this.aridade(n, e.args, 1, 1, e.linha); this.doObjeto(n, args[0], e.linha, () => {}); return listaDe(TEXTO);
+      case 'valores': {
+        const item = nova();
+        this.aridade(n, e.args, 1, 1, e.linha);
+        this.doObjeto(n, args[0], e.linha, (o) => { for (const t of o.campos.values()) this.unir(item, t, e.linha); });
+        return listaDe(item);
+      }
+      case 'tem_campo':
+        this.aridade(n, e.args, 2, 2, e.linha);
+        if (chaveFixa(e.args[1]) === null) throw new NaoCompilavel('tem_campo() com um nome que só se sabe rodando', e.linha);
+        this.doObjeto(n, args[0], e.linha, () => {});
+        return BOOL;
       case 'texto': case 'inspecionar': case 'tipo': this.aridade(n, e.args, 1, 1, e.linha); return TEXTO;
       case 'numero': this.aridade(n, e.args, 1, 1, e.linha); return NUM;
       default: throw new NaoCompilavel(`a função "${n}" não existe no WebAssembly`, e.linha);
     }
+  }
+
+  private doObjeto(n: string, t: Tipo, linha: number, usar: (o: Objeto) => void) {
+    this.adiar(() => {
+      const o = real(t);
+      if (o.k === 'var') return false;
+      if (o.k !== 'objeto') throw new NaoCompilavel(`${n}() com ${nomeDoTipo(o)}`, linha);
+      usar(o);
+      return true;
+    }, () => { throw new NaoCompilavel(`não descobri o tipo de quem está em ${n}()`, linha); }, true);
   }
 
   private metodo(e: Chamada, m: Extract<Expr, { tipo: 'membro' }>): Tipo {
@@ -344,6 +424,17 @@ export class Inferencia {
     return { params: f.params.map((p) => locais.get(p)!), ret: this.retornos.get(f)! };
   }
 
+  /** A quantidade de comparações muda de uma ordenação para outra, e com ela a sequência dos sorteios. */
+  private sorteia(e: Expr, vistas = new Set<string>()): boolean {
+    const nomes = [...JSON.stringify(e).matchAll(/"tipo":"nome","nome":"([^"]+)"/g)].map((m) => m[1]);
+    return nomes.includes('aleatorio') || nomes.some((n) => {
+      const f = this.funcoes.get(n);
+      if (!f || vistas.has(n)) return false;
+      vistas.add(n);
+      return this.sorteia(f, vistas);
+    });
+  }
+
   private metodoDeLista(n: string, t: Tipo, item: Tipo, args: (Tipo | Assinatura)[], e: Chamada): Tipo {
     const linha = e.linha;
     const quantos = (min: number, max = min) => this.aridade(`.${n}`, e.args, min, max, linha);
@@ -371,7 +462,10 @@ export class Inferencia {
       case 'inverter': case 'unicos': quantos(0); return t;
       case 'primeiro': case 'ultimo': quantos(0); return item;
       case 'fatiar': quantos(1, 2); args.forEach((_, i) => tipo(i, NUM)); return t;
-      case 'ordenar': quantos(0, 1); if (args.length) this.unir(funcao(0, item, item), NUM, linha); return t;
+      case 'ordenar':
+        quantos(0, 1);
+        if (args.length && this.sorteia(e.args[0])) throw new NaoCompilavel('ordenar() com uma função que sorteia', linha);
+        if (args.length) this.unir(funcao(0, item, item), NUM, linha); return t;
       case 'mapear': quantos(1); return listaDe(funcao(0, item));
       case 'filtrar': quantos(1); funcao(0, item); return t;
       case 'algum': case 'todos': quantos(1); funcao(0, item); return BOOL;
@@ -390,12 +484,15 @@ export function conferirCriacao(programa: Programa, funcoes: Map<string, FuncaoE
   /** Variáveis globais e funções de que cada função precisa, direta ou indiretamente. */
   const precisa = new Map<string, Set<string>>();
   type Usar = (nome: string, linha: number) => void;
+  /** Variáveis que só existem dentro da volta de um ciclo do programa principal. Nenhuma função as enxerga. */
+  const deUmaVolta = new Map<string, number>();
 
   const expr = (e: Expr, usar: Usar): void => {
     switch (e.tipo) {
       case 'nome': return usar(e.nome, e.linha);
       case 'texto': return e.partes.forEach((p) => { if (typeof p !== 'string') expr(p, usar); });
       case 'lista': return e.itens.forEach((i) => expr(i, usar));
+      case 'objeto': return e.campos.forEach((c) => expr(c.valor, usar));
       case 'binario': case 'curto': expr(e.esq, usar); return expr(e.dir, usar);
       case 'unario': return expr(e.valor, usar);
       case 'chamada': expr(e.alvo, usar); return e.args.forEach((a) => expr(a, usar));
@@ -404,6 +501,13 @@ export function conferirCriacao(programa: Programa, funcoes: Map<string, FuncaoE
       case 'funcao': { const c = corpoCurto(e); if (c) expr(c, (n, l) => { if (!e.params.includes(n)) usar(n, l); }); return; }
     }
   };
+
+  /** Nomes que o ciclo com certeza já guardou com `lembrar` quando termina: os do começo do corpo, antes de qualquer desvio. */
+  const lembradosNoComeco = (corpo: Instr[]): string[] => {
+    const fim = corpo.findIndex((s) => s.tipo !== 'lembrar' && s.tipo !== 'expr' && s.tipo !== 'atribuir');
+    return corpo.slice(0, fim < 0 ? undefined : fim).flatMap((s) => (s.tipo === 'lembrar' ? [s.nome] : []));
+  };
+  let ciclosAbertos = 0, dentroDeFuncao = true;
 
   /** Percorre um bloco e devolve o que com certeza foi criado no fim dele, ou nulo se o fim não é alcançado. */
   const bloco = (corpo: Instr[], antes: Set<string>, usar: (criados: Set<string>) => Usar): Set<string> | null => {
@@ -433,9 +537,40 @@ export function conferirCriacao(programa: Programa, funcoes: Map<string, FuncaoE
           bloco(s.corpo, criados, usar);
           break;
         case 'paraEm': expr(s.iteravel, u); bloco(s.corpo, new Set([...criados, s.nome]), usar); break;
+        case 'ciclo': {
+          const guardados = new Set<string>(), feitos = new Set<string>();
+          const olhar = (c: Instr[]) => {
+            for (const i of c) {
+              if (i.tipo === 'lembrar') {
+                if (feitos.has(i.nome) && !guardados.has(i.nome) && !criados!.has(i.nome)) throw new NaoCompilavel(`"${i.nome}" criado na volta antes do "lembrar"`, i.linha);
+                guardados.add(i.nome);
+              } else {
+                const nomes = new Set<string>();
+                nomesAtribuidos([{ ...i, ...('corpo' in i && { corpo: [] }), ...(i.tipo === 'se' && { ramos: [], senao: null }) } as Instr], nomes);
+                nomes.forEach((n) => feitos.add(n));
+                if ('corpo' in i) olhar(i.corpo);
+                if (i.tipo === 'se') { i.ramos.forEach((r) => olhar(r.corpo)); if (i.senao) olhar(i.senao); }
+              }
+            }
+          };
+          olhar(s.corpo);
+          for (const n of feitos) if (!guardados.has(n) && !criados.has(n)) deUmaVolta.set(n, s.linha);
+          ciclosAbertos++;
+          bloco(s.corpo, criados, usar);
+          ciclosAbertos--;
+          for (const n of lembradosNoComeco(s.corpo)) criados.add(n);
+          if (s.ate) expr(s.ate, usar(criados));
+          break;
+        }
+        case 'lembrar':
+          if (ciclosAbertos > 1) throw new NaoCompilavel('"lembrar" em um ciclo dentro de outro', s.linha);
+          if (dentroDeFuncao && globais.has(s.nome)) throw new NaoCompilavel(`"lembrar ${s.nome}" com o nome de uma variável de fora da função`, s.linha);
+          expr(s.valor, u);
+          criados.add(s.nome);
+          break;
         case 'funcDecl': criados.add(s.funcao.nome!); break;
         case 'retornar': if (s.valor) expr(s.valor, u); criados = null; break;
-        case 'parar': case 'continuar': criados = null; break;
+        case 'parar': case 'continuar': case 'supernova': case 'escapar': criados = null; break;
       }
     }
     return criados;
@@ -457,9 +592,12 @@ export function conferirCriacao(programa: Programa, funcoes: Map<string, FuncaoE
     mudou = false;
     for (const s of precisa.values()) for (const n of [...s]) for (const x of precisa.get(n) ?? []) if (!s.has(x)) { s.add(x); mudou = true; }
   }
+  deUmaVolta.clear();
+  dentroDeFuncao = false;
   bloco(programa.corpo, new Set(), (criados) => (n, linha) => {
     if (!globais.has(n) && !funcoes.has(n)) return;
     if (!criados.has(n)) incerto(n, linha);
     for (const x of precisa.get(n) ?? []) if (!criados.has(x)) incerto(x, linha);
   });
+  for (const usados of precisa.values()) for (const n of usados) if (deUmaVolta.has(n)) throw new NaoCompilavel(`"${n}" existe só dentro do ciclo, mas uma função usa esse nome`, deUmaVolta.get(n)!);
 }

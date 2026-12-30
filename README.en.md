@@ -128,20 +128,23 @@ code → lexer → parser → syntax tree → compiler → bytecode → virtual 
 
 ## Compiling to WebAssembly
 
-Besides the virtual machine, programs with numbers, text and lists compile straight to **binary WebAssembly** ([`src/wasm.ts`](src/wasm.ts)), with no libraries: the compiler works out the type of every variable ([`src/wasm-tipos.ts`](src/wasm-tipos.ts)) and writes the module bytes itself. Functions, recursion, `se`, `enquanto`, `para`, `parar`, `continuar`, the math functions, the text methods and the list methods, including `mapear`, `filtrar`, `reduzir` and `ordenar` with a short function, become WebAssembly code. Text operations use JavaScript's own strings. The VM's errors (division by zero, missing position, empty list, infinite loop) are detected too, with the same message and the same line.
+Besides the virtual machine, programs with numbers, text, lists, objects and cycles compile straight to **binary WebAssembly** ([`src/wasm.ts`](src/wasm.ts)), with no libraries: the compiler works out the type of every variable ([`src/wasm-tipos.ts`](src/wasm-tipos.ts)) and writes the module bytes itself. Functions, recursion, `se`, `enquanto`, `para`, `parar`, `continuar`, the math functions, the text methods and the list methods, including `mapear`, `filtrar`, `reduzir` and `ordenar` with a short function, become WebAssembly code. Text operations use JavaScript's own strings. The VM's errors (division by zero, missing position, empty list, infinite loop) are detected too, with the same message and the same line.
 
-Anything not compiled yet (objects, `nulo`, lists with mixed types, functions stored in variables, cycles, quantum values, signals, `tentar`, `importar`, `perguntar`) is rejected with the reason and line, and the program runs on the VM. The tests run every program on both, plus 300 randomly generated ones, and require the same output and the same error.
+Anything not compiled yet (objects, `nulo`, lists with mixed types, functions stored in variables, cycles, quantum values, signals, `tentar`, `importar`, `perguntar`) is rejected with the reason and line, and the program runs on the VM. The tests run every program on both, plus 600 randomly generated ones, and require the same output and the same error.
 
 | Program | VM | WebAssembly | Faster |
 | --- | --- | --- | --- |
-| recursive fib(25) | 149 ms | 2.2 ms | 67× |
-| primes up to 20,000 | 198 ms | 3.7 ms | 54× |
-| Collatz from 1 to 3,000 | 174 ms | 3.3 ms | 52× |
-| prime sieve up to 200,000 | 334 ms | 4.6 ms | 73× |
-| sorting 20,000 numbers with a function | 180 ms | 4.3 ms | 42× |
-| cipher over 50,000 letters | 98 ms | 12.4 ms | 8× |
+| recursive fib(25) | 106 ms | 1.6 ms | 64× |
+| primes up to 20,000 | 147 ms | 2.7 ms | 55× |
+| Collatz from 1 to 3,000 | 131 ms | 2.5 ms | 53× |
+| prime sieve up to 200,000 | 229 ms | 4.6 ms | 50× |
+| sorting 20,000 numbers with a function | 116 ms | 3.2 ms | 36× |
+| cipher over 50,000 letters | 138 ms | 8.9 ms | 16× |
+| 100 planets over 1,000 cycles | 212 ms | 2.2 ms | 96× |
 
-Programs with lists need a browser with WebAssembly garbage collection (Chrome 119, Firefox 120, Safari 18.2 or newer). On others they run on the VM.
+When a cycle runs past the sun's time limit, the program starts over on the VM, which counts every step and shows the explosion at the right point.
+
+Programs with lists or objects need a browser with WebAssembly garbage collection (Chrome 119, Firefox 120, Safari 18.2 or newer). On others they run on the VM.
 
 Measured on Node 22, including compiling and instantiating the module, with timeline recording turned off on the VM. To reproduce: `npm run comparar-wasm`. From the command line: `espiral programa.esp --wasm`. In the [playground](https://anac-borba.github.io/espiral/), the **WebAssembly ⚡** button runs the program on both and shows the times side by side (on the first run the browser is still compiling, so the gap looks smaller).
 

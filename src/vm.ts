@@ -5,7 +5,7 @@ const METODOS_TEXTO = ['maiusculas', 'minusculas', 'aparar', 'tamanho', 'contem'
 import type { Op, Proto } from './compilador.ts';
 import { ErroEspiral } from './erros.ts';
 import {
-  Ambiente, MAX_ITENS, MAX_MONTADO, MAX_TEXTO, ehObjeto, ehQuantico, formatar, formatarNumero, iguais, lista, tipoDe, verdadeiro,
+  Ambiente, MAX_CICLOS, MAX_ITENS, MAX_MONTADO, MAX_TEXTO, ehObjeto, ehQuantico, formatar, formatarNumero, iguais, lista, tipoDe, sorteador, verdadeiro,
   type Funcao, type Lista, type Nativa, type Quantico, type Valor,
 } from './valores.ts';
 
@@ -55,13 +55,6 @@ interface Iterador { tipo: 'iterador'; itens: Valor[]; i: number }
 interface Tarefa { id: number; nome: string; pilha: (Valor | Iterador)[]; quadros: Quadro[]; ciclos: RegistroCiclo[]; tentativas: Tentativa[]; esperando: string | null; terminada: boolean }
 export interface EventoSinal { passo: number; de: string; frequencia: string; valor: string; linha: number }
 
-const mulberry32 = (a: number) => () => {
-  a |= 0; a = (a + 0x6d2b79f5) | 0;
-  let t = Math.imul(a ^ (a >>> 15), 1 | a);
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-};
-
 export class VM {
   private pilha: (Valor | Iterador)[] = [];
   private quadros: Quadro[] = [];
@@ -94,8 +87,8 @@ export class VM {
   truncado = false;
 
   constructor(opcoes: Opcoes = {}) {
-    this.op = { semente: 22, passosPorCiclo: 220_000, maxCiclos: 10_000, maxPassos: 5_000_000, gravar: true, maxGravacoes: 20_000, ...opcoes };
-    this.sortear = mulberry32(this.op.semente);
+    this.op = { semente: 22, passosPorCiclo: 220_000, maxCiclos: MAX_CICLOS, maxPassos: 5_000_000, gravar: true, maxGravacoes: 20_000, ...opcoes };
+    this.sortear = sorteador(this.op.semente);
     this.registrarNativas();
   }
 
