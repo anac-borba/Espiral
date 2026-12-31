@@ -1,10 +1,12 @@
 import type { Expr, Instr, Programa } from './ast.ts';
+import { embutida, type Solta } from './wasm-funcoes.ts';
 
 /** Tipos que o WebAssembly conhece. `nada` é o resultado de uma função que não devolve valor. */
 export type Tipo =
   | { k: 'num' | 'bool' | 'texto' | 'nada' }
   | { k: 'lista'; item: Tipo }
   | { k: 'objeto'; campos: Map<string, Tipo> }
+  | { k: 'funcao'; params: Tipo[]; ret: Tipo }
   | { k: 'var'; achado: Tipo | null };
 
 export type FuncaoExpr = Extract<Expr, { tipo: 'funcao' }>;
@@ -18,6 +20,9 @@ export const NUM: Tipo = { k: 'num' }, BOOL: Tipo = { k: 'bool' }, TEXTO: Tipo =
 export const listaDe = (item: Tipo): Lista => ({ k: 'lista', item });
 export type Lista = Extract<Tipo, { k: 'lista' }>;
 export type Objeto = Extract<Tipo, { k: 'objeto' }>;
+export type TipoFuncao = Extract<Tipo, { k: 'funcao' }>;
+/** O que `capturar erro` guarda. */
+export const FALHA: Objeto = { k: 'objeto', campos: new Map([['mensagem', TEXTO], ['linha', NUM]]) };
 const nova = (): Tipo => ({ k: 'var', achado: null });
 
 /** O tipo já descoberto por trás de uma variável de tipo. */
@@ -28,6 +33,7 @@ export function real(t: Tipo): Tipo {
 export function nomeDoTipo(t: Tipo): string {
   t = real(t);
   if (t.k === 'objeto') return `objeto {${[...t.campos].map(([c, x]) => `${JSON.stringify(c)}: ${nomeDoTipo(x)}`).join(', ')}}`;
+  if (t.k === 'funcao') return `função(${t.params.map(nomeDoTipo).join(', ')}) => ${nomeDoTipo(t.ret)}`;
   return t.k === 'lista' ? `lista de ${nomeDoTipo(t.item)}` : { num: 'número', bool: 'lógico', texto: 'texto', nada: 'nada', var: 'desconhecido' }[t.k];
 }
 
@@ -38,6 +44,7 @@ export function nomesAtribuidos(corpo: Instr[], dest: Set<string>) {
     if (s.tipo === 'paraIntervalo' || s.tipo === 'paraEm' || s.tipo === 'lembrar') dest.add(s.nome);
     if (s.tipo === 'se') { s.ramos.forEach((r) => nomesAtribuidos(r.corpo, dest)); if (s.senao) nomesAtribuidos(s.senao, dest); }
     if (s.tipo === 'enquanto' || s.tipo === 'paraIntervalo' || s.tipo === 'paraEm' || s.tipo === 'ciclo') nomesAtribuidos(s.corpo, dest);
+    if (s.tipo === 'tentar') { if (s.nome) dest.add(s.nome); nomesAtribuidos(s.corpo, dest); nomesAtribuidos(s.captura, dest); }
   }
 }
 
@@ -45,6 +52,7 @@ function algumRetornoComValor(corpo: Instr[]): boolean {
   return corpo.some((s) =>
     s.tipo === 'retornar' ? s.valor !== null
       : s.tipo === 'se' ? s.ramos.some((r) => algumRetornoComValor(r.corpo)) || (!!s.senao && algumRetornoComValor(s.senao))
+        : s.tipo === 'tentar' ? algumRetornoComValor(s.corpo) || algumRetornoComValor(s.captura)
         : (s.tipo === 'enquanto' || s.tipo === 'paraIntervalo' || s.tipo === 'paraEm' || s.tipo === 'ciclo') && algumRetornoComValor(s.corpo));
 }
 
@@ -63,6 +71,7 @@ export const METODOS_TEXTO: Record<string, { ret: Tipo; args: [number, number] }
   trocar: { ret: TEXTO, args: [2, 2] }, comeca_com: { ret: BOOL, args: [1, 1] }, termina_com: { ret: BOOL, args: [1, 1] },
   repetir: { ret: TEXTO, args: [1, 1] }, fatiar: { ret: TEXTO, args: [1, 2] }, posicao: { ret: NUM, args: [1, 1] },
 };
+const DOS_DOIS = new Set(['tamanho', 'contem', 'fatiar', 'posicao']);
 const SO_DE_LISTA = new Set(['adicionar', 'remover', 'juntar', 'inverter', 'ordenar', 'mapear', 'filtrar', 'reduzir', 'primeiro', 'ultimo', 'unicos', 'algum', 'todos', 'contar']);
 
 /** Uma regra que só se decide quando o tipo de um operando aparece. `forcar` escolhe quando nada mais ajuda, e as marcadas como `ultima` esperam as outras. */
@@ -83,7 +92,10 @@ export class Inferencia {
   private escopos: Map<string, Tipo>[] = [this.globais];
   private atual: FuncaoExpr | null = null;
 
-  constructor(private funcoes: Map<string, FuncaoExpr>, programa: Programa) {
+  /** Usos que precisam de um valor. Uma função guardada só mostra no fim que não devolve nada. */
+  private exigidos: [Tipo, number][] = [];
+
+  constructor(private funcoes: Map<string, FuncaoExpr>, private programa: Programa, private soltas: Map<FuncaoExpr, Solta>) {
     const principal = programa.corpo.filter((s) => s.tipo !== 'funcDecl');
     const nomes = new Set<string>();
     nomesAtribuidos(principal, nomes);
@@ -95,6 +107,10 @@ export class Inferencia {
       this.locais.set(f, locais);
       this.retornos.set(f, algumRetornoComValor(f.corpo) ? nova() : NADA);
     }
+    for (const [f, { proprios }] of soltas) {
+      this.locais.set(f, new Map([...f.params, ...proprios].map((n) => [n, nova()])));
+      this.retornos.set(f, algumRetornoComValor(f.corpo) ? nova() : NADA);
+    }
     this.bloco(principal);
     for (const f of funcoes.values()) {
       this.atual = f;
@@ -104,6 +120,7 @@ export class Inferencia {
     }
     this.atual = null;
     this.resolver();
+    for (const [t, linha] of this.exigidos) if (real(t).k === 'nada') throw new NaoCompilavel('o resultado de uma função que não retorna valor', linha);
   }
 
   /** Tipo final de uma expressão. O que ficou sem pista (uma lista sempre vazia, por exemplo) vira número. */
@@ -112,6 +129,7 @@ export class Inferencia {
     t = real(t);
     if (t.k === 'var') return NUM;
     if (t.k === 'objeto') return { k: 'objeto', campos: new Map([...t.campos].map(([c, x]) => [c, this.final(x)])) };
+    if (t.k === 'funcao') return { k: 'funcao', params: t.params.map((p) => this.final(p)), ret: this.final(t.ret) };
     return t.k === 'lista' ? listaDe(this.final(t.item)) : t;
   }
 
@@ -135,16 +153,22 @@ export class Inferencia {
       for (const [c, t] of a.campos) this.unir(t, b.campos.get(c)!, linha);
       return;
     }
+    if (a.k === 'funcao' && b.k === 'funcao') {
+      if (a.params.length !== b.params.length) throw new NaoCompilavel(`uma função de ${a.params.length} argumento(s) no lugar de uma de ${b.params.length}`, linha);
+      a.params.forEach((p, i) => this.unir(p, b.params[i], linha));
+      return this.unir(a.ret, b.ret, linha);
+    }
     if (a.k !== b.k) throw new NaoCompilavel(`tipos misturados: ${nomeDoTipo(a)} e ${nomeDoTipo(b)}`, linha);
   }
   private contem(t: Tipo, v: Tipo): boolean {
     t = real(t);
+    if (t.k === 'funcao') return t.params.some((p) => this.contem(p, v)) || this.contem(t.ret, v);
     return t === v || (t.k === 'lista' ? this.contem(t.item, v) : t.k === 'objeto' && [...t.campos.values()].some((x) => this.contem(x, v)));
   }
 
   private procurar(n: string, linha: number): Tipo {
     for (let i = this.escopos.length - 1; i >= 0; i--) { const t = this.escopos[i].get(n); if (t) return t; }
-    if (this.funcoes.has(n)) throw new NaoCompilavel(`a função "${n}" usada como valor`, linha);
+    if (this.funcoes.has(n)) return this.assinatura(this.funcoes.get(n)!);
     throw new NaoCompilavel(`"${n}" não foi definido`, linha);
   }
 
@@ -180,6 +204,11 @@ export class Inferencia {
         return;
       case 'ciclo': this.bloco(s.corpo); if (s.ate) this.condicao(s.ate); return;
       case 'lembrar': this.unir(this.procurar(s.nome, s.linha), this.valor(s.valor), s.linha); return;
+      case 'tentar':
+        this.bloco(s.corpo);
+        if (s.nome) this.unir(this.procurar(s.nome, s.linha), FALHA, s.linha);
+        this.bloco(s.captura);
+        return;
       case 'parar': case 'continuar': case 'supernova': case 'escapar': return;
       case 'funcDecl': throw new NaoCompilavel('função declarada dentro de outra', s.linha);
       default: throw new NaoCompilavel(`"${s.tipo}" ainda não é compilado para WebAssembly`, s.linha);
@@ -251,6 +280,7 @@ export class Inferencia {
   /** Uma expressão que precisa ter valor. */
   private valor(e: Expr): Tipo {
     const t = this.expr(e);
+    this.exigidos.push([t, e.linha]);
     if (real(t).k === 'nada') throw new NaoCompilavel('o resultado de uma função que não retorna valor', e.linha);
     return t;
   }
@@ -319,6 +349,15 @@ export class Inferencia {
       case 'membro':
         return this.campo(this.valor(e.alvo), e.nome, e.linha);
       case 'chamada': return e.alvo.tipo === 'membro' ? this.metodo(e, e.alvo) : this.chamada(e);
+      case 'funcao': {
+        const fora = this.atual;
+        this.atual = e;
+        this.escopos.push(this.locais.get(e)!);
+        this.bloco(e.corpo);
+        this.escopos.pop();
+        this.atual = fora;
+        return this.assinatura(e);
+      }
       default: throw new NaoCompilavel(`"${e.tipo}" ainda não é compilado para WebAssembly`, e.linha);
     }
   }
@@ -328,9 +367,12 @@ export class Inferencia {
   }
 
   private chamada(e: Chamada): Tipo {
-    if (e.alvo.tipo !== 'nome') throw new NaoCompilavel('chamada de um valor que não é o nome de uma função', e.linha);
+    if (e.alvo.tipo !== 'nome' || this.guardada(e.alvo.nome)) {
+      const f = this.valor(e.alvo), ret = nova();
+      this.unir(f, { k: 'funcao', params: e.args.map((a) => this.valor(a)), ret }, e.linha);
+      return ret;
+    }
     const n = e.alvo.nome, f = this.funcoes.get(n);
-    if (this.escopos.some((m) => m.has(n))) throw new NaoCompilavel(`"${n}" guarda uma função em uma variável`, e.linha);
     const args = e.args.map((a) => this.valor(a));
     if (f) {
       this.aridade(n, e.args, f.params.length, f.params.length, e.linha);
@@ -374,6 +416,9 @@ export class Inferencia {
     }
   }
 
+  /** O nome é de uma variável, e não de uma função declarada. */
+  private guardada(n: string) { return this.escopos.some((m) => m.has(n)); }
+
   private doObjeto(n: string, t: Tipo, linha: number, usar: (o: Objeto) => void) {
     this.adiar(() => {
       const o = real(t);
@@ -387,7 +432,7 @@ export class Inferencia {
   private metodo(e: Chamada, m: Extract<Expr, { tipo: 'membro' }>): Tipo {
     const dono = this.valor(m.alvo), r = nova(), linha = e.linha;
     // As funções passadas a mapear, filtrar... são vistas agora, enquanto os nomes em volta estão à mão.
-    const args = e.args.map((a) => (a.tipo === 'funcao' ? this.curta(a) : a.tipo === 'nome' && this.funcoes.has(a.nome) ? this.funcao(a.nome) : this.valor(a)));
+    const args = e.args.map((a, i) => (a.tipo === 'funcao' && embutida(e, i) ? this.curta(a) : this.valor(a)));
     const decidir = () => {
       const t = real(dono);
       if (t.k === 'var') return false;
@@ -395,33 +440,32 @@ export class Inferencia {
         const d = METODOS_TEXTO[m.nome];
         if (!d) throw new NaoCompilavel(`o método ".${m.nome}()" de texto`, linha);
         this.aridade(`.${m.nome}`, e.args, ...d.args, linha);
-        for (const a of args) if ('params' in a) throw new NaoCompilavel('uma função usada como valor', linha);
-        if (m.nome === 'repetir' || m.nome === 'fatiar') for (const a of args) this.unir(a as Tipo, NUM, linha);
+        if (m.nome === 'repetir' || m.nome === 'fatiar') for (const a of args) this.unir(a, NUM, linha);
         this.unir(r, d.ret, linha);
       } else if (t.k === 'lista') this.unir(r, this.metodoDeLista(m.nome, t, t.item, args, e), linha);
       else throw new NaoCompilavel(`o método ".${m.nome}()" de ${nomeDoTipo(t)}`, linha);
       return true;
     };
     this.adiar(decidir, () => {
-      if (!SO_DE_LISTA.has(m.nome)) throw new NaoCompilavel(`não descobri o tipo de quem chama ".${m.nome}()"`, linha);
-      this.unir(dono, listaDe(nova()), linha);
+      if (SO_DE_LISTA.has(m.nome)) this.unir(dono, listaDe(nova()), linha);
+      else if (METODOS_TEXTO[m.nome] && !DOS_DOIS.has(m.nome)) this.unir(dono, TEXTO, linha);
+      else throw new NaoCompilavel(`não descobri o tipo de quem chama ".${m.nome}()"`, linha);
       decidir();
-    });
+    }, DOS_DOIS.has(m.nome));
     return r;
   }
 
-  private curta(f: FuncaoExpr): Assinatura {
-    const corpo = corpoCurto(f);
-    if (!corpo) throw new NaoCompilavel('função sem nome com mais de uma linha', f.linha);
+  private curta(f: FuncaoExpr): Tipo {
     const params = f.params.map(() => nova());
     this.escopos.push(new Map(f.params.map((p, i) => [p, params[i]])));
-    const ret = this.valor(corpo);
+    const t: Tipo = { k: 'funcao', params, ret: this.valor(corpoCurto(f)!) };
     this.escopos.pop();
-    return { params, ret };
+    this.tipos.set(f, t);
+    return t;
   }
-  funcao(n: string): Assinatura {
-    const f = this.funcoes.get(n)!, locais = this.locais.get(f)!;
-    return { params: f.params.map((p) => locais.get(p)!), ret: this.retornos.get(f)! };
+  private assinatura(f: FuncaoExpr): TipoFuncao {
+    const locais = this.locais.get(f)!;
+    return { k: 'funcao', params: f.params.map((p) => locais.get(p)!), ret: this.retornos.get(f)! };
   }
 
   /** A quantidade de comparações muda de uma ordenação para outra, e com ela a sequência dos sorteios. */
@@ -435,22 +479,18 @@ export class Inferencia {
     });
   }
 
-  private metodoDeLista(n: string, t: Tipo, item: Tipo, args: (Tipo | Assinatura)[], e: Chamada): Tipo {
+  private metodoDeLista(n: string, t: Tipo, item: Tipo, args: Tipo[], e: Chamada): Tipo {
     const linha = e.linha;
     const quantos = (min: number, max = min) => this.aridade(`.${n}`, e.args, min, max, linha);
     const tipo = (i: number, esperado?: Tipo): Tipo => {
-      const a = args[i];
-      if ('params' in a) throw new NaoCompilavel('uma função usada como valor', linha);
-      if (esperado) this.unir(a, esperado, linha);
-      return a;
+      if (esperado) this.unir(args[i], esperado, linha);
+      return args[i];
     };
     const funcao = (i: number, ...params: Tipo[]): Tipo => {
-      const f = args[i];
-      if (!('params' in f)) throw new NaoCompilavel(`".${n}()" com uma função guardada em variável`, linha);
-      if (f.params.length !== params.length) throw new NaoCompilavel(`".${n}()" com uma função de ${f.params.length} argumento(s)`, linha);
-      f.params.forEach((p, k) => this.unir(p, params[k], linha));
-      if (real(f.ret).k === 'nada') throw new NaoCompilavel('o resultado de uma função que não retorna valor', linha);
-      return f.ret;
+      const ret = nova();
+      this.unir(args[i], { k: 'funcao', params, ret }, linha);
+      this.exigidos.push([ret, linha]);
+      return ret;
     };
     switch (n) {
       case 'adicionar': quantos(1); tipo(0, item); return t;
@@ -464,7 +504,7 @@ export class Inferencia {
       case 'fatiar': quantos(1, 2); args.forEach((_, i) => tipo(i, NUM)); return t;
       case 'ordenar':
         quantos(0, 1);
-        if (args.length && this.sorteia(e.args[0])) throw new NaoCompilavel('ordenar() com uma função que sorteia', linha);
+        if (args.length && (e.args[0].tipo === 'funcao' || (e.args[0].tipo === 'nome' && this.funcoes.has(e.args[0].nome)) ? this.sorteia(e.args[0]) : JSON.stringify(this.programa).includes('"aleatorio"'))) throw new NaoCompilavel('ordenar() com uma função que sorteia', linha);
         if (args.length) this.unir(funcao(0, item, item), NUM, linha); return t;
       case 'mapear': quantos(1); return listaDe(funcao(0, item));
       case 'filtrar': quantos(1); funcao(0, item); return t;
@@ -474,13 +514,12 @@ export class Inferencia {
     }
   }
 }
-interface Assinatura { params: Tipo[]; ret: Tipo }
 
 /**
  * Confere que toda variável já foi criada quando é usada. Na máquina virtual, usar antes é um erro;
  * aqui não há como perceber isso rodando, então um programa em que não dá para ter certeza fica nela.
  */
-export function conferirCriacao(programa: Programa, funcoes: Map<string, FuncaoExpr>, globais: Set<string>) {
+export function conferirCriacao(programa: Programa, funcoes: Map<string, FuncaoExpr>, globais: Set<string>, soltas: Map<FuncaoExpr, Solta>) {
   /** Variáveis globais e funções de que cada função precisa, direta ou indiretamente. */
   const precisa = new Map<string, Set<string>>();
   type Usar = (nome: string, linha: number) => void;
@@ -495,10 +534,16 @@ export function conferirCriacao(programa: Programa, funcoes: Map<string, FuncaoE
       case 'objeto': return e.campos.forEach((c) => expr(c.valor, usar));
       case 'binario': case 'curto': expr(e.esq, usar); return expr(e.dir, usar);
       case 'unario': return expr(e.valor, usar);
-      case 'chamada': expr(e.alvo, usar); return e.args.forEach((a) => expr(a, usar));
+      case 'chamada':
+        expr(e.alvo, usar);
+        return e.args.forEach((a, i) => {
+          if (embutida(e, i)) expr(corpoCurto(a as FuncaoExpr)!, (n, l) => { if (!(a as FuncaoExpr).params.includes(n)) usar(n, l); });
+          else expr(a, usar);
+        });
       case 'membro': return expr(e.alvo, usar);
       case 'indice': expr(e.alvo, usar); return expr(e.indice, usar);
-      case 'funcao': { const c = corpoCurto(e); if (c) expr(c, (n, l) => { if (!e.params.includes(n)) usar(n, l); }); return; }
+// O que uma função guardada usa precisa existir quando ela é criada, porque depois disso pode ser chamada em qualquer lugar.
+      case 'funcao': { const s = soltas.get(e)!; s.capturas.forEach((n) => usar(n, e.linha)); return usar(s.nome, e.linha); }
     }
   };
 
@@ -519,6 +564,7 @@ export function conferirCriacao(programa: Programa, funcoes: Map<string, FuncaoE
         case 'expr': expr(s.expr, u); break;
         case 'atribuir':
           if (s.alvo.tipo !== 'nome' || s.op !== '=') expr(s.alvo, u);
+          if (s.alvo.tipo === 'nome' && s.valor.tipo === 'funcao' && s.valor.nome === s.alvo.nome) criados.add(s.alvo.nome);
           expr(s.valor, u);
           if (s.alvo.tipo === 'nome') criados.add(s.alvo.nome);
           break;
@@ -546,9 +592,10 @@ export function conferirCriacao(programa: Programa, funcoes: Map<string, FuncaoE
                 guardados.add(i.nome);
               } else {
                 const nomes = new Set<string>();
-                nomesAtribuidos([{ ...i, ...('corpo' in i && { corpo: [] }), ...(i.tipo === 'se' && { ramos: [], senao: null }) } as Instr], nomes);
+                nomesAtribuidos([{ ...i, ...('corpo' in i && { corpo: [] }), ...(i.tipo === 'tentar' && { captura: [] }), ...(i.tipo === 'se' && { ramos: [], senao: null }) } as Instr], nomes);
                 nomes.forEach((n) => feitos.add(n));
                 if ('corpo' in i) olhar(i.corpo);
+                if (i.tipo === 'tentar') olhar(i.captura);
                 if (i.tipo === 'se') { i.ramos.forEach((r) => olhar(r.corpo)); if (i.senao) olhar(i.senao); }
               }
             }
@@ -568,6 +615,11 @@ export function conferirCriacao(programa: Programa, funcoes: Map<string, FuncaoE
           expr(s.valor, u);
           criados.add(s.nome);
           break;
+        case 'tentar': {
+          const fins: Set<string>[] = [bloco(s.corpo, criados, usar), bloco(s.captura, new Set([...criados, ...(s.nome ? [s.nome] : [])]), usar)].filter((f): f is Set<string> => f !== null);
+          criados = fins.length ? new Set([...fins[0]].filter((n) => fins.every((f) => f.has(n)))) : null;
+          break;
+        }
         case 'funcDecl': criados.add(s.funcao.nome!); break;
         case 'retornar': if (s.valor) expr(s.valor, u); criados = null; break;
         case 'parar': case 'continuar': case 'supernova': case 'escapar': criados = null; break;
@@ -577,14 +629,16 @@ export function conferirCriacao(programa: Programa, funcoes: Map<string, FuncaoE
   };
   const incerto = (n: string, linha: number): never => { throw new NaoCompilavel(`"${n}" pode ser usado antes de ser criado`, linha); };
 
-  for (const [nome, f] of funcoes) {
+  const nomesSoltos = new Set([...soltas.values()].map((x) => x.nome));
+  const todas: [string, FuncaoExpr, string[]][] = [...[...funcoes].map(([n, f]): [string, FuncaoExpr, string[]] => [n, f, []]), ...[...soltas].map(([f, x]): [string, FuncaoExpr, string[]] => [x.nome, f, x.capturas])];
+  for (const [nome, f, capturas] of todas) {
     const usados = new Set<string>(), escritos = new Set<string>();
     precisa.set(nome, usados);
     nomesAtribuidos(f.corpo, escritos);
-    for (const n of escritos) if (globais.has(n) && !f.params.includes(n)) usados.add(n);
-    bloco(f.corpo, new Set(f.params), (criados) => (n, linha) => {
+    for (const n of escritos) if (globais.has(n) && !f.params.includes(n) && !capturas.includes(n)) usados.add(n);
+    bloco(f.corpo, new Set([...f.params, ...capturas]), (criados) => (n, linha) => {
       if (criados.has(n)) return;
-      if (globais.has(n) || funcoes.has(n)) usados.add(n);
+      if (globais.has(n) || funcoes.has(n) || nomesSoltos.has(n)) usados.add(n);
       else if (escritos.has(n)) incerto(n, linha);
     });
   }
@@ -595,9 +649,9 @@ export function conferirCriacao(programa: Programa, funcoes: Map<string, FuncaoE
   deUmaVolta.clear();
   dentroDeFuncao = false;
   bloco(programa.corpo, new Set(), (criados) => (n, linha) => {
-    if (!globais.has(n) && !funcoes.has(n)) return;
-    if (!criados.has(n)) incerto(n, linha);
-    for (const x of precisa.get(n) ?? []) if (!criados.has(x)) incerto(x, linha);
+    if (!globais.has(n) && !funcoes.has(n) && !nomesSoltos.has(n)) return;
+    if (!nomesSoltos.has(n) && !criados.has(n)) incerto(n, linha);
+    for (const x of precisa.get(n) ?? []) if (!criados.has(x) && !nomesSoltos.has(x)) incerto(x, linha);
   });
   for (const usados of precisa.values()) for (const n of usados) if (deUmaVolta.has(n)) throw new NaoCompilavel(`"${n}" existe só dentro do ciclo, mas uma função usa esse nome`, deUmaVolta.get(n)!);
 }

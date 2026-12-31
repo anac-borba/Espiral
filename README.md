@@ -144,9 +144,9 @@ código → léxico → parser → árvore sintática → compilador → bytecod
 
 ## Compilação para WebAssembly
 
-Além da máquina virtual, os programas com números, textos, listas, objetos e ciclos compilam direto para **WebAssembly binário** ([`src/wasm.ts`](src/wasm.ts)), sem nenhuma biblioteca: o compilador descobre o tipo de cada variável ([`src/wasm-tipos.ts`](src/wasm-tipos.ts)) e escreve os bytes do módulo. Funções, recursão, `se`, `enquanto`, `para`, `parar`, `continuar`, as funções de matemática, os métodos de texto e os de lista, inclusive `mapear`, `filtrar`, `reduzir` e `ordenar` com uma função curta, viram código WebAssembly. Um objeto vira uma estrutura com um lugar fixo para cada campo, e os ciclos, com `lembrar`, `supernova` e `escapar`, viram saltos comuns. As operações com textos usam os textos do próprio JavaScript. Os erros da VM (divisão por zero, posição que não existe, lista vazia, laço infinito) também são detectados, com a mesma mensagem e a mesma linha.
+Além da máquina virtual, os programas com números, textos, listas, objetos, ciclos, funções guardadas e `tentar` compilam direto para **WebAssembly binário** ([`src/wasm.ts`](src/wasm.ts)), sem nenhuma biblioteca: o compilador descobre o tipo de cada variável ([`src/wasm-tipos.ts`](src/wasm-tipos.ts)) e escreve os bytes do módulo. Funções, recursão, `se`, `enquanto`, `para`, `parar`, `continuar`, as funções de matemática, os métodos de texto e os de lista, inclusive `mapear`, `filtrar`, `reduzir` e `ordenar` com uma função curta, viram código WebAssembly. Um objeto vira uma estrutura com um lugar fixo para cada campo, e os ciclos, com `lembrar`, `supernova` e `escapar`, viram saltos comuns. Uma função guardada leva junto as variáveis que usa de fora ([decisão 10](docs/decisoes/0010-funcoes-e-tentar-no-webassembly.md)). As operações com textos usam os textos do próprio JavaScript. Os erros da VM (divisão por zero, posição que não existe, lista vazia, laço infinito) também são detectados, com a mesma mensagem e a mesma linha.
 
-O que ainda não é compilado (`nulo`, objetos que ganham campos depois de criados, listas com tipos misturados, funções guardadas em variáveis, valores quânticos, sinais, `tentar`, `importar`, `perguntar`) é recusado com o motivo e a linha, e o programa roda na VM. Os testes rodam cada programa nos dois, além de 600 programas sorteados, e exigem a mesma saída e o mesmo erro.
+O que ainda não é compilado (`nulo`, objetos que ganham campos depois de criados, listas com tipos misturados, valores quânticos, sinais, `importar`, `perguntar`) é recusado com o motivo e a linha, e o programa roda na VM. Os testes rodam cada programa nos dois, além de 600 programas sorteados, e exigem a mesma saída e o mesmo erro.
 
 | Programa | VM | WebAssembly | Mais rápido |
 | --- | --- | --- | --- |
@@ -156,11 +156,13 @@ O que ainda não é compilado (`nulo`, objetos que ganham campos depois de criad
 | crivo de primos até 200.000 | 229 ms | 4,6 ms | 50× |
 | ordenar 20.000 números com função | 116 ms | 3,2 ms | 36× |
 | cifra em 50.000 letras | 138 ms | 8,9 ms | 16× |
+| 300.000 chamadas a um contador guardado | 241 ms | 1,5 ms | 161× |
+| 20.000 erros capturados | 22 ms | 30 ms | mais lento |
 | 100 planetas em 1.000 ciclos | 212 ms | 2,2 ms | 96× |
 
 Quando um ciclo passa do tempo do sol, o programa recomeça na VM, que conta cada passo e mostra a explosão no ponto certo.
 
-Programas com listas ou objetos precisam de um navegador com coleta de lixo no WebAssembly (Chrome 119, Firefox 120, Safari 18.2 ou mais novos). Nos outros, rodam na VM.
+Programas com listas, objetos ou funções guardadas precisam de um navegador com coleta de lixo no WebAssembly (Chrome 119, Firefox 120, Safari 18.2 ou mais novos). Nos outros, rodam na VM.
 
 Medido no Node 22, contando compilar e instanciar o módulo, com a gravação da linha do tempo desligada na VM. Para repetir: `npm run comparar-wasm`. Na linha de comando: `espiral programa.esp --wasm`. No [playground](https://anac-borba.github.io/espiral/), o botão **WebAssembly ⚡** roda o programa nos dois e mostra os tempos lado a lado (na primeira execução o navegador ainda está compilando, então a diferença aparece menor).
 

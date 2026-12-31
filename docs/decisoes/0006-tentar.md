@@ -22,4 +22,4 @@ Qualquer erro encerrava o programa inteiro, até uma conversão de texto em núm
 - O nome do erro não pode ser `e`, que já é o operador lógico.
 - Uma sonda trata os próprios erros: um `tentar` em volta de `transmitir` não captura o que acontece dentro dela.
 - A mensagem capturada fica em português, mesmo com `--en`.
-- Programas com `tentar` rodam na máquina virtual, e não no WebAssembly.
+- No começo, programas com `tentar` rodavam só na máquina virtual. Desde a [decisão 10](0010-funcoes-e-tentar-no-webassembly.md), também compilam para WebAssembly.

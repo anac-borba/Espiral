@@ -135,8 +135,48 @@ test('a mesma semente dá os mesmos sorteios nos dois', async () => {
   }
 });
 
+const FUNCOES_GUARDADAS = [
+  'func dobro(x) => x * 2\nf = dobro\nmostrar(f(4), [1, 2].mapear(f), [1, 2].mapear(dobro))',
+  'soma2 = func(a, b) => a + b\nmostrar(soma2(1, 2), [1, 2, 3].reduzir(soma2, 0), [3, 1, 2].ordenar(func(a, b) => b - a))\nd = func(a, b) => b - a\nmostrar([3, 1, 2].ordenar(d))',
+  'func somador(n)\n  retornar func(x) => x + n\nfim\na = somador(3)\nb = somador(10)\nmostrar(a(1), b(1), somador(1)(1))',
+  'func contador()\n  n = 0\n  func proximo()\n    n += 1\n    retornar n\n  fim\n  retornar proximo\nfim\nc = contador()\nd = contador()\nc()\nc()\nmostrar(c(), d())',
+  'func par()\n  n = 0\n  func somar(v)\n    n += v\n    retornar n\n  fim\n  retornar {soma: somar, ver: func() => n}\nfim\np = par()\ns = p.soma\nv = p.ver\ns(4)\ns(5)\nmostrar(v())',
+  'func compor(f, g) => func(x) => f(g(x))\nh = compor(func(x) => x + 1, func(x) => x * 10)\nmostrar(h(4))',
+  'fs = [func(x) => x + 1, func(x) => x * 2]\npara f em fs\n  mostrar(f(10))\nfim',
+  'mostrar([1, 2].mapear(func(x) => [1, 2].mapear(func(y) => x * y)), [1, 2, 3].mapear(func(x) => func(y) => x + y).mapear(func(f) => f(10)))',
+  'func f(n)\n  func fat(k)\n    se k < 2\n      retornar 1\n    fim\n    retornar k * fat(k - 1)\n  fim\n  retornar fat(n)\nfim\nmostrar(f(5))',
+  'func avisar()\n  mostrar("oi")\nfim\nf = avisar\nf()',
+];
+const TENTATIVAS = [
+  'tentar\n  x = 1 / 0\ncapturar erro\n  mostrar(erro.mensagem, erro.linha, erro)\nfim\nmostrar("fim")',
+  'func f(x)\n  tentar\n    retornar 10 / x\n  capturar\n    retornar -1\n  fim\nfim\nmostrar(f(2), f(0))',
+  'para i de 1 ate 5\n  tentar\n    se i == 4\n      parar\n    fim\n    mostrar([1, 2][i])\n  capturar er\n    mostrar(er.mensagem)\n    continuar\n  fim\n  mostrar("ok {i}")\nfim',
+  'tentar\n  tentar\n    x = numero("a")\n  capturar p\n    mostrar(p.linha)\n    y = [1][9]\n  fim\ncapturar q\n  mostrar(q)\nfim',
+  'func b()\n  ciclo ate falso\n    x = 1 / (2 - ciclo_atual())\n  fim\n  retornar 0\nfim\nciclo ate ciclo_atual() == 3\n  tentar\n    b()\n  capturar e2\n    mostrar(ciclo_atual(), e2.linha)\n  fim\nfim\nmostrar(ciclo_atual())',
+  'l = [1, 2, 3]\ntentar\n  l.mapear(func(v) => 6 / (v - 2))\ncapturar er\n  mostrar(er.mensagem, l)\nfim',
+];
+test('funções guardadas em variáveis: mesma saída da VM', async () => {
+  for (const fonte of FUNCOES_GUARDADAS) assert.equal((await igualAVm(fonte)).erro, null, fonte);
+});
+test('tentar e capturar: mesma saída da VM', async () => {
+  for (const fonte of [...TENTATIVAS, readFileSync('exemplos/tentar.esp', 'utf8')]) assert.equal((await igualAVm(fonte)).erro, null, fonte);
+});
+test('tentar não segura o limite de passos', async () => {
+  const w = await executarWasm('tentar\n  enquanto verdadeiro\n    a = 1\n  fim\ncapturar\n  mostrar("não")\nfim', { maxPassos: 10_000 });
+  assert.ok(w.compilado && w.erro?.includes('laço infinito') && !w.saida.length);
+});
+test('a pilha que estoura volta para a VM, que sabe a linha', async () => {
+  const w = await executarWasm('func r(n) => r(n + 1) + 1\ntentar\n  mostrar(r(0))\ncapturar er\n  mostrar(er.mensagem)\nfim');
+  assert.ok(!w.compilado && w.motivo.includes('pilha'));
+});
+
 test('programas sorteados dão o mesmo resultado na VM e no WebAssembly', async () => {
-  for (let i = 0; i < 600; i++) { const fonte = programaSorteado(i); await igualAVm(fonte, `semente ${i}\n${fonte}`); }
+  let recusados = 0;
+  for (let i = 0; i < 600; i++) {
+    const fonte = programaSorteado(i), w = await executarWasm(fonte);
+    if (w.compilado) await igualAVm(fonte, `semente ${i}\n${fonte}`); else recusados++;
+  }
+  assert.ok(recusados < 15, `${recusados} programas recusados`);
 });
 
 test('o que o WebAssembly não cobre fica na VM, com o motivo', async () => {

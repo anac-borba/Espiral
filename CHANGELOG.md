@@ -4,6 +4,7 @@ Todas as versões do projeto, da mais nova para a mais antiga.
 
 ## Próxima versão
 
+- Funções guardadas em variáveis, funções dentro de funções e `tentar` compilam para WebAssembly ([decisão 10](docs/decisoes/0010-funcoes-e-tentar-no-webassembly.md)).
 - Correção: um programa que passava um objeto cada vez maior para texto prendia a página. O total de texto montado a partir de listas e objetos agora tem um limite, com um erro que diz a linha.
 - Espiral redesenhada: em vez de pó, linhas finas e irregulares que se cruzam a cada instrução. As proporções seguem as paredes de escrita dos Nomai em Outer Wilds: volta e meia, letras que diminuem até o centro e um bloco para cada resposta, sempre do lado de fora.
 - A animação do playground ficou mais leve: as linhas paradas são pintadas uma vez só. O trecho em execução acende em laranja, e o mesmo programa dá sempre o mesmo desenho.

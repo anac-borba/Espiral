@@ -1,9 +1,10 @@
 import type { Expr, Instr, Programa } from './ast.ts';
 import { ErroEspiral } from './erros.ts';
 import { formatarNumero, MAX_CICLOS, MAX_ITENS, MAX_TEXTO, sorteador } from './valores.ts';
+import { blocosDe, declararComoVariavel, COM_FUNCAO, embutida, soltar, type Solta } from './wasm-funcoes.ts';
 import {
-  BOOL, chaveFixa, conferirCriacao, corpoCurto, Inferencia, listaDe, NaoCompilavel, nomeDoTipo, nomesAtribuidos, NUM, TEXTO,
-  type FuncaoExpr, type Lista, type Objeto, type Tipo,
+  BOOL, chaveFixa, conferirCriacao, corpoCurto, Inferencia, listaDe, NaoCompilavel, nomeDoTipo, FALHA, nomesAtribuidos, NUM, TEXTO,
+  type FuncaoExpr, type Lista, type Objeto, type Tipo, type TipoFuncao,
 } from './wasm-tipos.ts';
 
 export type Compilacao =
@@ -12,7 +13,7 @@ export type Compilacao =
 
 const T_I32 = 0x7f, T_F64 = 0x7c, T_TEXTO = 0x6f, T_REF_NULA = 0x63;
 const OP = {
-  unreachable: 0x00, block: 0x02, loop: 0x03, if: 0x04, else: 0x05, end: 0x0b, br: 0x0c, br_if: 0x0d, return: 0x0f,
+  unreachable: 0x00, try: 0x06, catch_all: 0x19, call_ref: 0x14, ref_func: 0xd2, block: 0x02, loop: 0x03, if: 0x04, else: 0x05, end: 0x0b, br: 0x0c, br_if: 0x0d, return: 0x0f,
   call: 0x10, drop: 0x1a, local_get: 0x20, local_set: 0x21, local_tee: 0x22, global_get: 0x23, global_set: 0x24,
   i32_const: 0x41, f64_const: 0x44, i32_eqz: 0x45, i32_eq: 0x46, i32_ne: 0x47, i32_lt_s: 0x48, i32_lt_u: 0x49, i32_gt_s: 0x4a, i32_ge_s: 0x4e,
   f64_eq: 0x61, f64_ne: 0x62, f64_lt: 0x63, f64_gt: 0x64, f64_le: 0x65, f64_ge: 0x66,
@@ -24,7 +25,7 @@ const OP = {
 /** Instruções com prefixo: a conversão saturada e as de listas, que vivem na memória com coletor de lixo do WebAssembly. */
 const I32_DE_F64 = [0xfc, 0x02];
 const GC = {
-  struct_new: [0xfb, 0x00], struct_get: [0xfb, 0x02], struct_set: [0xfb, 0x05], array_new_default: [0xfb, 0x07], array_new_fixed: [0xfb, 0x08],
+  struct_new: [0xfb, 0x00], struct_new_default: [0xfb, 0x01], ref_cast: [0xfb, 0x16], struct_get: [0xfb, 0x02], struct_set: [0xfb, 0x05], array_new_default: [0xfb, 0x07], array_new_fixed: [0xfb, 0x08],
   array_get: [0xfb, 0x0b], array_set: [0xfb, 0x0e], array_len: [0xfb, 0x0f], array_copy: [0xfb, 0x11],
 };
 const VAZIO = 0x40;
@@ -64,7 +65,7 @@ const IMPORTS = {
   contem: [[X, X], [I]], comeca_com: [[X, X], [I]], termina_com: [[X, X], [I]], posicao: [[X, X], [N]], trocar: [[X, X, X], [X]],
   fatiar: [[X, N, N], [X]], dividir: [[X, X], [I]], pedaco: [[I], [X]],
   sortear: [[N, N], [N]], muitas_voltas: [[I], []],
-  chave_num: [[N], []], chave_texto: [[X], []], ordenar: [[], []], ordem: [[I], [I]],
+  erro_texto: [[], [X]], erro_linha: [[], [N]], chave_num: [[N], []], chave_texto: [[X], []], ordenar: [[], []], ordem: [[I], [I]],
 } satisfies Record<string, [number[], number[]]>;
 type Importada = keyof typeof IMPORTS;
 const NOMES_IMPORTS = Object.keys(IMPORTS) as Importada[];
@@ -72,8 +73,8 @@ const IMP = Object.fromEntries(NOMES_IMPORTS.map((n, i) => [n, i])) as Record<Im
 
 const ERRO = { passos: 1, divisao: 2, passoZero: 3, raiz: 4, listaVazia: 5, intervalo: 6, minimo: 7, maximo: 8, soma: 9, media: 10, lista: 11, sol: 12 };
 
-/** O sol explodiria neste ciclo. Só a máquina virtual conta os passos linha a linha, então o programa recomeça nela. */
-export class SolExplodiria extends Error {}
+/** O módulo não consegue terminar igual à máquina virtual, então o programa recomeça nela. */
+export class Recomecar extends Error {}
 export const ERROS: Record<number, (maxPassos: number) => string> = {
   1: (m) => `o programa passou de ${m.toLocaleString('pt-BR')} passos; talvez haja um laço infinito`,
   2: () => 'divisão por zero',
@@ -92,6 +93,7 @@ function sempreRetorna(corpo: Instr[]): boolean {
   const u = corpo[corpo.length - 1];
   if (!u) return false;
   if (u.tipo === 'retornar') return true;
+  if (u.tipo === 'tentar') return sempreRetorna(u.corpo) && sempreRetorna(u.captura);
   if (u.tipo === 'se') return !!u.senao && u.ramos.every((r) => sempreRetorna(r.corpo)) && sempreRetorna(u.senao);
   return false;
 }
@@ -109,15 +111,23 @@ export function compilarWasm(programa: Programa): Compilacao {
 /** As primeiras variáveis globais do módulo: os dois limites, que vêm de fora, e o que os ciclos acompanham. */
 const LIMITE_SOL = 1, COMBUSTIVEL = 2, PISO = 3, NUMERO = 4, FIXAS = 5;
 
-function temCiclo(corpo: Instr[]): boolean {
-  return corpo.some((s) => s.tipo === 'ciclo' || (s.tipo === 'funcDecl' && temCiclo(s.funcao.corpo)) || ('corpo' in s && temCiclo(s.corpo)) || (s.tipo === 'se' && (s.ramos.some((r) => temCiclo(r.corpo)) || (!!s.senao && temCiclo(s.senao)))));
+function algum(corpo: Instr[], tipo: Instr['tipo']): boolean {
+  return corpo.some((s) => s.tipo === tipo || blocosDe(s).some((b) => algum(b, tipo)));
 }
 
 class Gerador {
   readonly tipos: Inferencia;
   /** Com ciclos, cada instrução gasta um passo, para nunca contar menos que a máquina virtual. */
   readonly comCiclos: boolean;
+  private readonly programa: Programa;
   private funcoes = new Map<string, FuncaoExpr>();
+  private soltas: Map<FuncaoExpr, Solta>;
+  private presas: Map<FuncaoExpr, Set<string>>;
+  private fechos = new Map<string, { base: number; assinatura: number }>();
+  private caixas = new Map<string, number>();
+  private porReferencia = new Set<number>();
+  /** A linha da instrução que está sendo escrita. */
+  linha = 0;
   private indiceFuncao = new Map<string, number>();
   private globais = new Map<string, number>();
   private constantes = new Map<string, number>();
@@ -130,8 +140,9 @@ class Gerador {
   /** Funções de apoio (acrescentar, comparar e escrever listas), criadas só quando o programa precisa. */
   private apoios = new Map<string, { indice: number; assinatura: number; corpo: number[] }>();
 
-  constructor(private programa: Programa) {
-    this.comCiclos = temCiclo(programa.corpo);
+  constructor(original: Programa) {
+    const programa = { corpo: declararComoVariavel(original.corpo, true) };
+    this.programa = programa;
     for (const s of programa.corpo) {
       if (s.tipo === 'importar') throw new NaoCompilavel('"importar" ainda não é compilado para WebAssembly', s.linha);
       if (s.tipo !== 'funcDecl') continue;
@@ -143,19 +154,24 @@ class Gerador {
     const principal = programa.corpo.filter((s) => s.tipo !== 'funcDecl');
     const nomes = new Set<string>();
     nomesAtribuidos(principal, nomes);
-    for (const f of [null, ...this.funcoes.values()]) {
+    const { soltas, presas } = soltar(programa, this.funcoes, nomes);
+    this.soltas = soltas;
+    this.presas = presas;
+    for (const x of soltas.values()) this.indiceFuncao.set(x.nome, NOMES_IMPORTS.length + 1 + this.indiceFuncao.size);
+    const corpos = [principal, ...[...this.funcoes.values(), ...soltas.keys()].map((f) => f.corpo)];
+    this.comCiclos = corpos.some((c) => algum(c, 'ciclo'));
+    for (const f of [null, ...this.funcoes.values(), ...soltas.keys()]) {
       const atribuidos = new Set<string>();
       nomesAtribuidos(f ? f.corpo : principal, atribuidos);
       for (const n of atribuidos) if (this.funcoes.has(n) && !f?.params.includes(n)) throw new NaoCompilavel(`"${n}" é ao mesmo tempo função e variável`, f?.linha ?? 0);
     }
-    this.tipos = new Inferencia(this.funcoes, programa);
-    conferirCriacao(programa, this.funcoes, nomes);
+    this.tipos = new Inferencia(this.funcoes, programa, soltas);
+    conferirCriacao(programa, this.funcoes, nomes, soltas);
     for (const n of nomes) this.globais.set(n, this.globais.size + FIXAS);
     const marcar = (corpo: Instr[]) => {
       for (const s of corpo) {
         if (s.tipo === 'lembrar' && !this.marcas.has(s.nome)) this.marcas.set(s.nome, FIXAS + nomes.size + this.marcas.size);
-        if ('corpo' in s) marcar(s.corpo);
-        if (s.tipo === 'se') { s.ramos.forEach((r) => marcar(r.corpo)); if (s.senao) marcar(s.senao); }
+        blocosDe(s).forEach(marcar);
       }
     };
     marcar(principal);
@@ -164,12 +180,12 @@ class Gerador {
   modulo(): Uint8Array {
     const importados = NOMES_IMPORTS.map((n) => this.assinatura(IMPORTS[n][0].map((t) => [t]), IMPORTS[n][1].map((t) => [t])));
     const principal = new Funcao(this, null, this.programa.corpo.filter((s) => s.tipo !== 'funcDecl')).gerar();
-    const corpos = [principal, ...[...this.funcoes.values()].map((f) => new Funcao(this, f, f.corpo).gerar())];
+    const corpos = [principal, ...[...this.funcoes.values(), ...this.soltas.keys()].map((f) => new Funcao(this, f, f.corpo).gerar())];
     const tipoVazio = this.assinatura([], []);
     const funcTipos = [tipoVazio, ...[...this.funcoes.values()].map((f) => {
       const ret = this.tipos.final(this.tipos.retornos.get(f)!);
       return this.assinatura(f.params.map((p) => this.valtype(this.tipoLocal(f, p))), ret.k === 'nada' ? [] : [this.valtype(ret)]);
-    })];
+    }), ...[...this.soltas.keys()].map((f) => this.fecho(this.tipos.de(f) as TipoFuncao).assinatura)];
     for (const a of this.apoios.values()) { corpos.push(a.corpo); funcTipos.push(a.assinatura); }
 
     const dados: number[] = [], preparar: number[] = [];
@@ -195,8 +211,8 @@ class Gerador {
       ...[...this.marcas].map(() => [T_I32, 0x01, OP.i32_const, 0, OP.end]),
       ...[...this.constantes].map(() => [T_TEXTO, 0x01, OP.ref_null, T_TEXTO, OP.end]),
     ];
-    // Com listas ou objetos, os tipos formam um grupo só, em que um pode citar outro. Sem eles, o módulo serve até para navegadores antigos.
-    const tipos = this.listas.size + this.objetos.size ? [0x01, 0x4e, ...vetor(this.definicoes)] : vetor(this.definicoes);
+    // Com listas, objetos ou funções guardadas, os tipos formam um grupo só, em que um pode citar outro. Sem eles, o módulo serve até para navegadores antigos.
+    const tipos = this.listas.size + this.objetos.size + this.fechos.size + this.caixas.size ? [0x01, 0x4e, ...vetor(this.definicoes)] : vetor(this.definicoes);
     const exportar = (n: string, i: number) => [...nome(n), 0x00, ...uleb(i)];
     return new Uint8Array([
       0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
@@ -206,6 +222,7 @@ class Gerador {
       ...secao(5, vetor([[0x00, ...uleb(Math.max(1, Math.ceil(dados.length / 65536)))]])),
       ...secao(6, vetor(globais)),
       ...secao(7, vetor([exportar('principal', NOMES_IMPORTS.length), exportar('iniciar', iniciar), [...nome('memoria'), 0x02, 0]])),
+      ...(this.porReferencia.size ? secao(9, vetor([[0x03, 0x00, ...vetor([...this.porReferencia].map(uleb))]])) : []),
       ...secao(10, vetor(corpos.map((c) => [...uleb(c.length), ...c]))),
       ...secao(11, vetor([[0x00, OP.i32_const, 0, OP.end, ...uleb(dados.length), ...dados]])),
     ]);
@@ -257,6 +274,48 @@ class Gerador {
     return i;
   }
 
+  /**
+   * Uma função guardada é uma estrutura com o endereço do código e, nas que usam variáveis de fora, uma caixa para cada uma.
+   * Quem chama só conhece a primeira parte; a própria função recebe a estrutura e abre o resto.
+   */
+  fecho(t: TipoFuncao) {
+    const chave = nomeDoTipo(t);
+    let f = this.fechos.get(chave);
+    if (!f) {
+      const base = this.definicoes.push([]) - 1, assinatura = this.definicoes.push([]) - 1;
+      f = { base, assinatura };
+      this.fechos.set(chave, f);
+      this.definicoes[base] = [0x50, 0x00, 0x5f, 0x01, T_REF_NULA, ...sleb(assinatura), 0x00];
+      this.definicoes[assinatura] = [0x60, ...vetor([[T_REF_NULA, ...sleb(base)], ...t.params.map((p) => this.valtype(p))]), ...vetor(t.ret.k === 'nada' ? [] : [this.valtype(t.ret)])];
+    }
+    return f;
+  }
+  /** Uma variável que duas funções enxergam mora numa caixa, para uma ver o que a outra guardou. */
+  caixa(t: Tipo): number {
+    const chave = nomeDoTipo(t);
+    let i = this.caixas.get(chave);
+    if (i === undefined) { i = this.definicoes.push([0x5f, 0x01, ...this.valtype(t), 0x01]) - 1; this.caixas.set(chave, i); }
+    return i;
+  }
+  private comCaixas = new Map<FuncaoExpr, number>();
+  /** O tipo da estrutura desta função, com o lugar das caixas. */
+  fechoDe(f: FuncaoExpr, tipos: Tipo[]): number {
+    const { base } = this.fecho(this.tipos.de(f) as TipoFuncao);
+    if (!tipos.length) return base;
+    let i = this.comCaixas.get(f);
+    if (i === undefined) {
+      const caixas = tipos.map((t) => [T_REF_NULA, ...sleb(this.caixa(t)), 0x00]);
+      i = this.definicoes.push([0x50, 0x01, ...uleb(base), 0x5f, ...vetor([[T_REF_NULA, ...sleb(this.fecho(this.tipos.de(f) as TipoFuncao).assinatura), 0x00], ...caixas])]) - 1;
+      this.comCaixas.set(f, i);
+      this.tiposCapturados.set(f, tipos);
+    }
+    return i;
+  }
+  readonly tiposCapturados = new Map<FuncaoExpr, Tipo[]>();
+  solta(f: FuncaoExpr) { return this.soltas.get(f); }
+  presa(f: FuncaoExpr, n: string) { return this.presas.get(f)?.has(n) ?? false; }
+  referir(i: number) { this.porReferencia.add(i); return i; }
+
   valtype(t: Tipo): number[] {
     switch (t.k) {
       case 'num': return [T_F64];
@@ -264,16 +323,28 @@ class Gerador {
       case 'texto': return [T_TEXTO];
       case 'lista': return [T_REF_NULA, ...sleb(this.lista(t).estrutura)];
       case 'objeto': return [T_REF_NULA, ...sleb(this.objeto(t))];
-      default: throw new Error(`tipo sem representação: ${t.k}`);
+      case 'funcao': return [T_REF_NULA, ...sleb(this.fecho(t).base)];
+      default: throw new NaoCompilavel('o resultado de uma função que não retorna valor', this.linha);
     }
   }
 
+  /** Uma função declarada, na forma em que as guardadas são chamadas. */
+  ponte(n: string, t: TipoFuncao): number {
+    return this.novoApoio(`ponte ${n}`, this.fecho(t).assinatura, t.params.length + 1, (m) => {
+      t.params.forEach((_, i) => m.get(i + 1));
+      m.emit(OP.call, ...uleb(this.funcao(n)!));
+    });
+  }
+
   apoio(chave: string, params: Tipo[], ret: Tipo, corpo: (m: Montador) => void): number {
+    return this.novoApoio(chave, this.assinatura(params.map((p) => this.valtype(p)), [this.valtype(ret)]), params.length, corpo);
+  }
+  private novoApoio(chave: string, assinatura: number, nParams: number, corpo: (m: Montador) => void): number {
     let a = this.apoios.get(chave);
     if (!a) {
-      a = { indice: NOMES_IMPORTS.length + 1 + this.funcoes.size + this.apoios.size, assinatura: this.assinatura(params.map((p) => this.valtype(p)), [this.valtype(ret)]), corpo: [] };
+      a = { indice: NOMES_IMPORTS.length + 1 + this.funcoes.size + this.soltas.size + this.apoios.size, assinatura, corpo: [] };
       this.apoios.set(chave, a);
-      const m = new Montador(this, params.length);
+      const m = new Montador(this, nParams);
       corpo(m);
       a.corpo = m.fechar();
     }
@@ -379,6 +450,7 @@ class Montador {
 
   /** Compara os dois valores do topo da pilha. */
   igual(t: Tipo) {
+    if (t.k === 'funcao') throw new NaoCompilavel('duas funções comparadas', this.g.linha);
     if (t.k === 'num') this.emit(OP.f64_eq);
     else if (t.k === 'bool') this.emit(OP.i32_eq);
     else if (t.k === 'texto') this.chamar('igual');
@@ -410,6 +482,7 @@ class Montador {
 
   /** Troca o valor do topo da pilha pelo texto que o representa. `dentro` de uma lista, textos ganham aspas. */
   paraTexto(t: Tipo, dentro = false, prof = 0) {
+    if (t.k === 'funcao') throw new NaoCompilavel('uma função escrita como texto', this.g.linha);
     if (t.k === 'num') this.chamar('de_num');
     else if (t.k === 'bool') this.chamar('de_logico');
     else if (t.k === 'texto') { if (dentro) this.chamar('citar'); }
@@ -443,33 +516,62 @@ class Montador {
     if (t.k === 'num') { this.num(0); this.emit(OP.f64_ne); }
     else if (t.k === 'texto') { this.chamar('tamanho'); this.i32(0); this.emit(OP.i32_ne); }
     else if (t.k === 'lista') { this.emit(...GC.struct_get, ...uleb(this.g.lista(t).estrutura), 0); this.i32(0); this.emit(OP.i32_ne); }
-    else if (t.k === 'objeto') { this.emit(OP.drop); this.i32(1); }
+    else if (t.k === 'objeto' || t.k === 'funcao') { this.emit(OP.drop); this.i32(1); }
   }
 }
 
 type Rotulo = 'saida' | 'continuar' | 'escapar' | 'volta' | 'supernova' | 'outro';
 const PALAVRA: Partial<Record<Rotulo, string>> = { saida: 'parar', continuar: 'continuar', escapar: 'escapar', supernova: 'supernova' };
 
+/** Onde mora uma variável: direto numa variável local do módulo ou numa caixa, quando outra função também a usa. */
+interface Local { i: number; t: Tipo; caixa?: number }
+
 class Funcao extends Montador {
-  private locais = new Map<string, { i: number; t: Tipo }>();
+  private locais = new Map<string, Local>();
+  /** Funções passadas a `mapear`, `ordenar`... que chegaram em uma variável. */
+  private recebidas = new Map<Expr, number>();
   private rotulos: Rotulo[] = [];
   private proximo: Rotulo = 'outro';
   private marcas = new Map<string, number>();
   /** Desfaz o que cada ciclo aberto mudou nas variáveis globais do módulo, do mais externo para o mais interno. */
   private fecharCiclos: (() => void)[] = [];
 
-  constructor(g: Gerador, private decl: FuncaoExpr | null, private corpo: Instr[]) {
-    super(g, decl?.params.length ?? 0);
+  private decl: FuncaoExpr | null;
+
+  constructor(g: Gerador, decl: FuncaoExpr | null, private corpo: Instr[]) {
+    const solta = decl && g.solta(decl), primeiro = solta ? 1 : 0;
+    super(g, decl ? decl.params.length + primeiro : 0);
+    this.decl = decl;
     if (!decl) return;
-    decl.params.forEach((p, i) => this.locais.set(p, { i, t: g.tipoLocal(decl, p) }));
-    for (const n of g.tipos.locais.get(decl)!.keys()) if (!this.locais.has(n)) { const t = g.tipoLocal(decl, n); this.locais.set(n, { i: this.novoDe(t), t }); }
+    const tipos = g.tiposCapturados.get(decl) ?? [];
+    solta?.capturas.forEach((n, k) => {
+      const t = tipos[k], caixa = g.caixa(t), i = this.novo([T_REF_NULA, ...sleb(caixa)]), meu = g.fechoDe(decl, tipos);
+      this.get(0); this.emit(...GC.ref_cast, ...sleb(meu), ...GC.struct_get, ...uleb(meu), ...uleb(k + 1)); this.set(i);
+      this.locais.set(n, { i, t, caixa });
+    });
+    decl.params.forEach((p, i) => this.locais.set(p, this.encaixotar(decl, p, { i: i + primeiro, t: g.tipoLocal(decl, p) })));
+    for (const n of g.tipos.locais.get(decl)!.keys()) {
+      if (this.locais.has(n)) continue;
+      const t = g.tipoLocal(decl, n);
+      this.locais.set(n, g.presa(decl, n) ? this.encaixotar(decl, n, { i: -1, t }) : { i: this.novoDe(t), t });
+    }
+  }
+
+  /** Se outra função usa a variável, passa o valor para uma caixa. */
+  private encaixotar(dono: FuncaoExpr, n: string, l: Local): Local {
+    if (!this.g.presa(dono, n)) return l;
+    const caixa = this.g.caixa(l.t), i = this.novo([T_REF_NULA, ...sleb(caixa)]);
+    if (l.i < 0) this.emit(...GC.struct_new_default, ...uleb(caixa));
+    else { this.get(l.i); this.emit(...GC.struct_new, ...uleb(caixa)); }
+    this.set(i);
+    return { i, t: l.t, caixa };
   }
 
   gerar(): number[] {
     this.queimar(this.decl?.linha ?? this.corpo[0]?.linha ?? 0);
     this.instrucoes(this.corpo);
     if (this.decl && this.g.tipos.retornos.get(this.decl)!.k !== 'nada') {
-      if (!sempreRetorna(this.corpo)) throw new NaoCompilavel(`a função "${this.decl.nome}" pode terminar sem retornar um valor`, this.decl.linha);
+      if (!sempreRetorna(this.corpo)) throw new NaoCompilavel(`a função "${this.decl.nome ?? 'sem nome'}" pode terminar sem retornar um valor`, this.decl.linha);
       this.emit(OP.unreachable);
     }
     return this.fechar();
@@ -505,6 +607,7 @@ class Funcao extends Montador {
   private instrucoes(corpo: Instr[]) { for (const s of corpo) this.instrucao(s); }
 
   private instrucao(s: Instr) {
+    this.g.linha = s.linha;
     if (this.g.comCiclos) this.queimar(s.linha);
     switch (s.tipo) {
       case 'expr':
@@ -558,6 +661,7 @@ class Funcao extends Montador {
         this.fecharCiclos[0]?.();
         this.emit(OP.return);
         return;
+      case 'tentar': return this.tentar(s);
       case 'ciclo': return this.ciclo(s);
       case 'lembrar': return this.lembrar(s);
       case 'supernova': case 'escapar': return this.saltar(s.tipo, s.linha);
@@ -565,6 +669,23 @@ class Funcao extends Montador {
       case 'continuar': return this.saltar('continuar', s.linha);
       default: throw new NaoCompilavel(`"${s.tipo}" ainda não é compilado para WebAssembly`, s.linha);
     }
+  }
+
+  /**
+   * Os erros saem do JavaScript como exceções, e o `catch_all` traz a execução de volta. O que os ciclos abertos lá dentro
+   * mudaram volta ao que era. Os passos deles continuam contados, então o limite nunca chega depois do que chegaria na VM.
+   */
+  private tentar(s: Extract<Instr, { tipo: 'tentar' }>) {
+    const piso = this.novo([T_F64]), numero = this.novo([T_F64]);
+    if (this.g.comCiclos) { this.emit(OP.global_get, PISO); this.set(piso); this.emit(OP.global_get, NUMERO); this.set(numero); }
+    this.bloco(OP.try, () => {
+      this.instrucoes(s.corpo);
+      this.emit(OP.catch_all);
+      if (this.g.comCiclos) { this.get(piso); this.emit(OP.global_set, PISO); this.get(numero); this.emit(OP.global_set, NUMERO); }
+      this.chamar('erro_texto');
+      if (s.nome) { const nome = s.nome; this.guardar(nome, () => { this.chamar('erro_linha'); this.emit(...GC.struct_new, ...uleb(this.g.objeto(FALHA))); }); } else this.emit(OP.drop);
+      this.instrucoes(s.captura);
+    });
   }
 
   private ciclo(s: Extract<Instr, { tipo: 'ciclo' }>) {
@@ -656,12 +777,40 @@ class Funcao extends Montador {
   private tipoDoNome(n: string): Tipo { return this.locais.get(n)?.t ?? this.g.tipoGlobal(n); }
   private carregar(n: string) {
     const l = this.locais.get(n);
-    if (l) this.get(l.i); else this.emit(OP.global_get, ...uleb(this.g.global(n)!));
+    if (!l) { this.emit(OP.global_get, ...uleb(this.g.global(n)!)); return; }
+    this.get(l.i);
+    if (l.caixa !== undefined) this.emit(...GC.struct_get, ...uleb(l.caixa), 0);
   }
-  private guardar(n: string) {
+  /** Guarda o valor do topo da pilha. `completar` termina de montá-lo. */
+  private guardar(n: string, completar?: () => void) {
+    completar?.();
     const l = this.locais.get(n);
-    if (l) this.set(l.i); else this.emit(OP.global_set, ...uleb(this.g.global(n)!));
+    if (!l) { this.emit(OP.global_set, ...uleb(this.g.global(n)!)); return; }
+    if (l.caixa === undefined) return this.set(l.i);
+    const v = this.novoDe(l.t);
+    this.set(v); this.get(l.i); this.get(v); this.emit(...GC.struct_set, ...uleb(l.caixa), 0);
   }
+
+  /** Deixa na pilha uma função declarada, como valor. */
+  private comoValor(n: string, t: TipoFuncao) {
+    this.emit(OP.ref_func, ...uleb(this.g.referir(this.g.ponte(n, t))), ...GC.struct_new, ...uleb(this.g.fecho(t).base));
+  }
+  /** Deixa na pilha uma função escrita aqui, junto com as caixas do que ela usa. */
+  private criarFuncao(f: FuncaoExpr) {
+    const { nome, capturas } = this.g.solta(f)!, locais = capturas.map((n) => this.locais.get(n)!);
+    const tipo = this.g.fechoDe(f, locais.map((l) => l.t));
+    this.emit(OP.ref_func, ...uleb(this.g.referir(this.g.funcao(nome)!)));
+    locais.forEach((l) => this.get(l.i));
+    this.emit(...GC.struct_new, ...uleb(tipo));
+  }
+  /** Chama a função guardada na variável local `f`, com o que `args` puser na pilha. */
+  private chamarGuardada(f: number, t: TipoFuncao, args: () => void) {
+    const { base, assinatura } = this.g.fecho(t);
+    this.get(f); args(); this.get(f);
+    this.emit(...GC.struct_get, ...uleb(base), 0, OP.call_ref, ...uleb(assinatura));
+  }
+  private ehDeclarada(e: Expr): boolean { return e.tipo === 'nome' && !this.locais.has(e.nome) && this.g.global(e.nome) === undefined && this.g.funcao(e.nome) !== undefined; }
+
   /** Calcula a expressão e a deixa numa variável local nova. */
   private guardado(e: Expr): number { this.expr(e); const l = this.novoDe(this.tipo(e)); this.set(l); return l; }
 
@@ -684,7 +833,8 @@ class Funcao extends Montador {
     switch (e.tipo) {
       case 'numero': return this.num(e.valor);
       case 'logico': return this.i32(e.valor ? 1 : 0);
-      case 'nome': return this.carregar(e.nome);
+      case 'nome': return this.ehDeclarada(e) ? this.comoValor(e.nome, this.tipo(e) as TipoFuncao) : this.carregar(e.nome);
+      case 'funcao': return this.criarFuncao(e);
       case 'texto': return this.textoComPartes(e.partes);
       case 'lista': {
         const l = this.g.lista(this.tipo(e) as Lista);
@@ -831,7 +981,11 @@ class Funcao extends Montador {
   }
 
   private chamada(e: Extract<Expr, { tipo: 'chamada' }>) {
-    const n = (e.alvo as Extract<Expr, { tipo: 'nome' }>).nome, args = e.args, f = this.g.funcao(n);
+    if (e.alvo.tipo !== 'nome' || this.locais.has(e.alvo.nome) || this.g.global(e.alvo.nome) !== undefined) {
+      const t = this.tipo(e.alvo) as TipoFuncao, c = this.guardado(e.alvo);
+      return this.chamarGuardada(c, t, () => e.args.forEach((a) => this.expr(a)));
+    }
+    const n = e.alvo.nome, args = e.args, f = this.g.funcao(n);
     if (f !== undefined) { args.forEach((a) => this.expr(a)); this.emit(OP.call, ...uleb(f)); return; }
     const um = (op: number) => { this.expr(args[0]); this.emit(op); };
     switch (n) {
@@ -869,7 +1023,7 @@ class Funcao extends Montador {
       case 'intervalo': return this.intervalo(args, e);
       case 'tamanho': return this.quantidade(args[0]);
       case 'texto': case 'inspecionar': this.expr(args[0]); return this.paraTexto(this.tipo(args[0]), n === 'inspecionar');
-      case 'tipo': this.expr(args[0]); this.emit(OP.drop); { const { k } = this.tipo(args[0]); return this.constante(k === 'lista' || k === 'objeto' ? k : nomeDoTipo(this.tipo(args[0]))); }
+      case 'tipo': this.expr(args[0]); this.emit(OP.drop); { const { k } = this.tipo(args[0]); if (k === 'funcao') throw new NaoCompilavel('tipo() de uma função', e.linha); return this.constante(k === 'lista' || k === 'objeto' ? k : nomeDoTipo(this.tipo(args[0]))); }
       case 'numero': {
         const t = this.tipo(args[0]);
         if (t.k !== 'num' && t.k !== 'texto') throw new NaoCompilavel(`numero() com ${nomeDoTipo(t)}`, e.linha);
@@ -956,14 +1110,12 @@ class Funcao extends Montador {
 
   /** Chama `f` com os valores já guardados em `locais`. Uma função curta é copiada para cá, sem chamada nenhuma. */
   private aplicar(f: Expr, valores: { i: number; t: Tipo }[], passos = 1): Tipo {
-    if (f.tipo === 'nome') {
-      valores.forEach((v) => this.get(v.i));
-      this.emit(OP.call, ...uleb(this.g.funcao(f.nome)!));
-      return this.g.tipos.final(this.g.tipos.funcao(f.nome).ret);
-    }
+    const t = this.tipo(f) as TipoFuncao, passar = () => valores.forEach((v) => this.get(v.i)), recebida = this.recebidas.get(f);
+    if (recebida !== undefined) { this.chamarGuardada(recebida, t, passar); return t.ret; }
+    if (f.tipo === 'nome') { passar(); this.emit(OP.call, ...uleb(this.g.funcao(f.nome)!)); return t.ret; }
     const curta = f as FuncaoExpr, corpo = corpoCurto(curta)!, fora = this.locais;
     if (this.g.comCiclos) this.queimar(curta.linha, passos);
-    this.locais = new Map([...fora, ...curta.params.map((p, i) => [p, valores[i]] as const)]);
+    this.locais = new Map([...fora, ...curta.params.map((p, i) => [p, this.encaixotar(curta, p, valores[i])] as const)]);
     this.expr(corpo);
     this.locais = fora;
     return this.tipo(corpo);
@@ -971,6 +1123,7 @@ class Funcao extends Montador {
 
   private metodoDeLista(e: Extract<Expr, { tipo: 'chamada' }>, m: Extract<Expr, { tipo: 'membro' }>, t: Lista) {
     const args = e.args, item = t.item, l = this.guardado(m.alvo);
+    if (args.length && COM_FUNCAO.has(m.nome) && !embutida(e, 0) && !this.ehDeclarada(args[0])) this.recebidas.set(args[0], this.guardado(args[0]));
     const k = this.novo([T_I32]);
     const contarItens = (corpo: (v: number, i: number, sair: (d: number) => void) => void) => {
       const v = this.novoDe(item);
@@ -1105,7 +1258,7 @@ class Funcao extends Montador {
 
   /** Ordenação por intercalação, estável, com a função de comparação do programa. */
   private ordenarCom(f: Expr, t: Lista, l: number, k: number) {
-    if (this.g.comCiclos && f.tipo === 'nome') throw new NaoCompilavel('ordenar() com uma função com nome, em um programa com ciclos', f.linha);
+    if (this.g.comCiclos && (f.tipo !== 'funcao' || this.recebidas.has(f))) throw new NaoCompilavel('ordenar() com uma função guardada, em um programa com ciclos', f.linha);
     const v = uleb(this.g.lista(t).vetor), a = this.novoDe(t), b = this.novoDe(t), troca = this.novoDe(t);
     const [largura, ini, meio, fim, i, j, d] = Array.from({ length: 7 }, () => this.novo([T_I32]));
     const x = this.novoDe(t.item), y = this.novoDe(t.item);
@@ -1176,7 +1329,9 @@ export async function rodarWasm(bytes: Uint8Array, { maxPassos = 5_000_000, pass
   const sorteio = sorteador(semente);
   const saida: string[] = [];
   let memoria: WebAssembly.Memory | null = null, pedacos: string[] = [], chaves: (number | string)[] = [], ordem: number[] = [];
-  const falhar = (msg: string, linha: number): never => { throw new ErroEspiral('execucao', msg, linha); };
+  /** O erro que saiu do módulo e ainda não chegou a um `capturar`. */
+  let solto: ErroEspiral | null = null, linhaDoErro = 0;
+  const falhar = (msg: string, linha: number, fatal = false): never => { throw (solto = new ErroEspiral('execucao', msg, linha, fatal)); };
 
   /** Letras dos textos já indexados. Nulo quando cada letra ocupa uma posição só e dá para indexar o texto direto. */
   const letras = new Map<string, string[] | null>();
@@ -1201,8 +1356,8 @@ export async function rodarWasm(bytes: Uint8Array, { maxPassos = 5_000_000, pass
     sortear: (a: number, b: number) => a + Math.floor(sorteio() * (b - a + 1)),
     muitas_voltas: (linha: number) => falhar(`o ciclo passou de ${MAX_CICLOS} voltas; ele precisa de um "ate" ou de um "escapar"`, linha),
     erro: (c: number, linha: number) => {
-      if (c === ERRO.sol) throw new SolExplodiria();
-      falhar(ERROS[c](maxPassos), linha);
+      if (c === ERRO.sol) throw new Recomecar('o programa passou do limite de passos, e com ciclos quem conta cada um é a máquina virtual');
+      falhar(ERROS[c](maxPassos), linha, c === ERRO.passos);
     },
     erro_posicao: erroPosicao,
     potencia: (a: number, b: number) => a ** b,
@@ -1250,6 +1405,14 @@ export async function rodarWasm(bytes: Uint8Array, { maxPassos = 5_000_000, pass
     },
     dividir: (t: string, sep: string) => (pedacos = t.split(sep)).length,
     pedaco: (i: number) => pedacos[i],
+    erro_texto: () => {
+      if (!solto) throw new Recomecar('um limite chegou dentro de um "tentar"');
+      if (solto.fatal) throw solto;
+      const { mensagemCurta, linha } = solto;
+      solto = null; chaves = []; linhaDoErro = linha;
+      return mensagemCurta;
+    },
+    erro_linha: () => linhaDoErro,
     chave_num: (v: number) => { chaves.push(v); },
     chave_texto: (t: string) => { chaves.push(t); },
     ordenar: () => {
@@ -1268,7 +1431,7 @@ export async function rodarWasm(bytes: Uint8Array, { maxPassos = 5_000_000, pass
     return { saida, erro: null, falha: null };
   } catch (e) {
     if (e instanceof ErroEspiral) return parou(e);
-    if (e instanceof RangeError || e instanceof WebAssembly.RuntimeError) return parou(new ErroEspiral('execucao', 'a memória acabou (recursão profunda demais?)', 0));
+    if (e instanceof RangeError || e instanceof WebAssembly.RuntimeError) throw new Recomecar('a pilha de chamadas estourou, e só a máquina virtual sabe em que linha');
     throw e;
   }
 }

@@ -192,5 +192,5 @@ test('ferramentas conhecem o tentar', async () => {
   assert.equal(blocosAbertos(fonte), 0);
   assert.deepEqual(desenharEspiral(Parser.analisar(fonte)).nos.map((n) => `${n.linha}:${n.tipo}:${n.nivel}`).sort(), ['1:decisao:0', '2:valor:1', '4:saida:1']);
   const w = await executarWasm(fonte);
-  assert.ok(!w.compilado && w.motivo.includes('tentar'));
+  assert.ok(w.compilado && !w.saida.length && !w.erro);
 });
